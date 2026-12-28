@@ -14,7 +14,7 @@
   <img src="https://img.shields.io/badge/Swift-5.9%2B-F05138?style=flat-square&logo=swift&logoColor=white" alt="Swift" />
   <img src="https://img.shields.io/badge/HK%20Transit-8%20Modes-34C759?style=flat-square" alt="Modes" />
   <img src="https://img.shields.io/badge/API%20Key-None%20Required-5856D6?style=flat-square" alt="No API Key" />
-  <img src="https://img.shields.io/badge/Version-3.0-1C1C1E?style=flat-square" alt="Version" />
+  <img src="https://img.shields.io/badge/Version-3.1-1C1C1E?style=flat-square" alt="Version" />
 </p>
 
 ---
