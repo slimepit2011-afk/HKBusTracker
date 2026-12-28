@@ -419,7 +419,9 @@ struct SearchAndNearbyView: View {
                     Text("\(route.localizedOrigin) → \(route.localizedDestination)")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.primary)
-                        .lineLimit(1)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
 
                     HStack(spacing: 6) {
                         Text(route.busOperator.displayName)
@@ -436,6 +438,7 @@ struct SearchAndNearbyView: View {
                         }
                     }
                 }
+                .layoutPriority(1)
 
                 Spacer(minLength: 4)
 
@@ -479,7 +482,9 @@ struct SearchAndNearbyView: View {
                         Text(stop.localizedName)
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.primary)
-                            .lineLimit(1)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
 
                         HStack(spacing: 6) {
                             Text(stop.operators.map(\.displayName).joined(separator: " • "))
@@ -493,6 +498,7 @@ struct SearchAndNearbyView: View {
                             }
                         }
                     }
+                    .layoutPriority(1)
 
                     Spacer(minLength: 4)
 
@@ -503,6 +509,7 @@ struct SearchAndNearbyView: View {
                             .padding(.vertical, 3)
                             .background(Color.primary.opacity(0.06), in: Capsule())
                             .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: true, vertical: false)
                     }
                 }
                 .contentShape(Rectangle())

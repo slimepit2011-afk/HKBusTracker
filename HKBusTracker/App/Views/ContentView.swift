@@ -121,7 +121,7 @@ struct ContentView: View {
                             viewModel.clearSelection()
                         }
                     )
-                    .frame(width: 380)
+                    .frame(width: 420)
                     .frame(maxHeight: .infinity)
                     .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                     .shadow(color: .black.opacity(0.24), radius: 14, x: -2, y: 4)
@@ -140,7 +140,7 @@ struct ContentView: View {
                             viewModel.clearSelectedRoute()
                         }
                     )
-                    .frame(width: 380)
+                    .frame(width: 420)
                     .frame(maxHeight: .infinity)
                     .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                     .shadow(color: .black.opacity(0.24), radius: 14, x: -2, y: 4)

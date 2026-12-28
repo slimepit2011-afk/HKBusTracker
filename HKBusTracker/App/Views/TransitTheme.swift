@@ -67,11 +67,13 @@ struct OperatorBadgePill: View {
                 .font(.system(size: compact ? 9 : 10, weight: .semibold))
             Text(busOperator.displayName)
                 .font(compact ? .caption2.bold() : .caption.bold())
+                .lineLimit(1)
         }
         .padding(.horizontal, compact ? 6 : 8)
         .padding(.vertical, compact ? 2.5 : 4)
         .background(busOperator.pinColor, in: Capsule())
         .foregroundStyle(busOperator.badgeTextColor)
+        .fixedSize(horizontal: true, vertical: false)
     }
 }
 
@@ -94,9 +96,9 @@ struct RouteCodePlate: View {
             .font(.system(large ? .headline : .subheadline, design: .rounded, weight: .bold))
             .lineLimit(1)
             .minimumScaleFactor(0.75)
-            .frame(minWidth: large ? 56 : 48)
-            .padding(.vertical, large ? 6 : 4.5)
-            .padding(.horizontal, large ? 9 : 7)
+            .frame(minWidth: large ? 52 : 46)
+            .padding(.vertical, large ? 5.5 : 4)
+            .padding(.horizontal, large ? 8 : 6.5)
             .background(
                 LinearGradient(
                     colors: [badgeColor, badgeColor.opacity(0.86)],
@@ -107,6 +109,7 @@ struct RouteCodePlate: View {
             )
             .foregroundStyle(textColor)
             .shadow(color: badgeColor.opacity(0.22), radius: 3, y: 1)
+            .fixedSize(horizontal: true, vertical: false)
     }
 }
 
@@ -117,10 +120,12 @@ struct FareBadgePill: View {
     var body: some View {
         Text(text)
             .font(.caption2.monospacedDigit().weight(.semibold))
+            .lineLimit(1)
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
             .background(Color.primary.opacity(0.08), in: Capsule())
             .foregroundStyle(.secondary)
+            .fixedSize(horizontal: true, vertical: false)
     }
 }
 
@@ -348,9 +353,9 @@ struct JointRouteCodePlate: View {
             .font(.system(large ? .headline : .subheadline, design: .rounded, weight: .bold))
             .lineLimit(1)
             .minimumScaleFactor(0.75)
-            .frame(minWidth: large ? 56 : 48)
-            .padding(.vertical, large ? 6 : 4.5)
-            .padding(.horizontal, large ? 9 : 7)
+            .frame(minWidth: large ? 52 : 46)
+            .padding(.vertical, large ? 5.5 : 4)
+            .padding(.horizontal, large ? 8 : 6.5)
             .background(
                 LinearGradient(
                     colors: [BusOperator.kmb.pinColor, BusOperator.kmb.pinColor, BusOperator.citybus.pinColor, BusOperator.citybus.pinColor],
@@ -361,6 +366,7 @@ struct JointRouteCodePlate: View {
             )
             .foregroundStyle(.white)
             .shadow(color: .black.opacity(0.18), radius: 2, y: 1)
+            .fixedSize(horizontal: true, vertical: false)
     }
 }
 

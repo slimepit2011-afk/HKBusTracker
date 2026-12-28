@@ -54,23 +54,10 @@ struct StopETASheetView: View {
 
     private var headerView: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .top, spacing: 10) {
+            HStack(alignment: .center, spacing: 8) {
                 HStack(spacing: 4) {
                     ForEach(stop.operators, id: \.self) { op in
                         OperatorBadgePill(busOperator: op)
-                    }
-                }
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(stop.localizedName)
-                        .font(.headline)
-                        .lineLimit(2)
-
-                    if !stop.alternateName.isEmpty && stop.alternateName != stop.localizedName {
-                        Text(stop.alternateName)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
                     }
                 }
 
@@ -94,6 +81,21 @@ struct StopETASheetView: View {
                         .font(.title3)
                 }
                 .buttonStyle(.plain)
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(stop.localizedName)
+                    .font(.headline)
+                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                if !stop.alternateName.isEmpty && stop.alternateName != stop.localizedName {
+                    Text(stop.alternateName)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
 
             HStack(spacing: 8) {
@@ -306,36 +308,39 @@ private struct GroupedETARowView: View {
         let isPinned = favoritesService.isRoutePinned(group.firstETA)
         let mins = group.firstETA.minutesRemaining(from: referenceDate)
 
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                Button {
-                    if !group.subsequentETAs.isEmpty {
-                        onToggleExpand()
+        VStack(alignment: .leading, spacing: 7) {
+            // Tier 1: Route plate + full destination + ETA countdown
+            Button {
+                if !group.subsequentETAs.isEmpty {
+                    onToggleExpand()
+                }
+            } label: {
+                HStack(alignment: .center, spacing: 10) {
+                    if group.isJointOperated {
+                        JointRouteCodePlate(routeCode: group.route, large: true)
+                    } else {
+                        RouteCodePlate(
+                            busOperator: group.firstETA.busOperator,
+                            routeCode: group.firstETA.route,
+                            large: true
+                        )
                     }
-                } label: {
-                    HStack(spacing: 10) {
-                        if group.isJointOperated {
-                            JointRouteCodePlate(routeCode: group.route, large: true)
-                        } else {
-                            RouteCodePlate(
-                                busOperator: group.firstETA.busOperator,
-                                routeCode: group.firstETA.route,
-                                large: true
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(
+                            LocalizationHelper.text(
+                                en: "To \(group.localizedDestination)",
+                                tc: "往 \(group.localizedDestination)"
                             )
-                        }
+                        )
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
 
-                        VStack(alignment: .leading, spacing: 3) {
+                        if group.isJointOperated || !trafficAlerts.isEmpty || !group.firstETA.localizedRemarks.isEmpty {
                             HStack(spacing: 5) {
-                                Text(
-                                    LocalizationHelper.text(
-                                        en: "To \(group.localizedDestination)",
-                                        tc: "往 \(group.localizedDestination)"
-                                    )
-                                )
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(.primary)
-                                .lineLimit(1)
-
                                 if group.isJointOperated {
                                     Text(LocalizationHelper.text(en: "Joint", tc: "聯營"))
                                         .font(.system(size: 9.5, weight: .bold))
@@ -343,6 +348,7 @@ private struct GroupedETARowView: View {
                                         .padding(.vertical, 1.5)
                                         .background(Color.purple.opacity(0.16), in: Capsule())
                                         .foregroundStyle(.purple)
+                                        .fixedSize()
                                 }
 
                                 if !trafficAlerts.isEmpty {
@@ -350,113 +356,131 @@ private struct GroupedETARowView: View {
                                         .font(.caption2)
                                         .foregroundStyle(.orange)
                                 }
-                            }
 
-                            HStack(spacing: 5) {
-                                if group.isJointOperated {
-                                    OperatorBadgePill(busOperator: group.firstETA.busOperator, compact: true)
-                                }
-                                if let fare = matchedRoute?.formattedFare {
-                                    FareBadgePill(text: fare)
-                                }
                                 if !group.firstETA.localizedRemarks.isEmpty {
                                     Text(group.firstETA.localizedRemarks)
                                         .font(.caption2)
                                         .foregroundStyle(.secondary)
-                                        .lineLimit(1)
-                                }
-                                if !group.subsequentETAs.isEmpty {
-                                    Text("+\(group.subsequentETAs.count)")
-                                        .font(.caption2.bold())
-                                        .padding(.horizontal, 5)
-                                        .padding(.vertical, 1)
-                                        .background(.quaternary, in: Capsule())
-                                        .foregroundStyle(.secondary)
+                                        .lineLimit(2)
+                                        .fixedSize(horizontal: false, vertical: true)
                                 }
                             }
-                        }
-
-                        Spacer(minLength: 4)
-
-                        VStack(alignment: .trailing, spacing: 2) {
-                            HStack(spacing: 5) {
-                                if let mins, mins <= 2 {
-                                    ImminentArrivalDot()
-                                }
-                                Text(group.firstETA.formattedCountdown(from: referenceDate))
-                                    .font(.subheadline.monospacedDigit().bold())
-                                    .foregroundStyle((mins ?? 99) <= 1 ? .green : .primary)
-                            }
-
-                            if let etaDate = group.firstETA.etaDate {
-                                Text(etaDate.formatted(date: .omitted, time: .shortened))
-                                    .font(.caption2.monospacedDigit())
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-
-                        if !group.subsequentETAs.isEmpty {
-                            Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(.tertiary)
                         }
                     }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
+                    .layoutPriority(1)
 
-                // Open full route polyline & timetable
-                if let onOpenRouteMap {
-                    Button {
-                        onOpenRouteMap()
-                    } label: {
-                        Image(systemName: "map")
-                            .font(.caption)
+                    Spacer(minLength: 6)
+
+                    VStack(alignment: .trailing, spacing: 2) {
+                        HStack(spacing: 5) {
+                            if let mins, mins <= 2 {
+                                ImminentArrivalDot()
+                            }
+                            Text(group.firstETA.formattedCountdown(from: referenceDate))
+                                .font(.subheadline.monospacedDigit().bold())
+                                .foregroundStyle((mins ?? 99) <= 1 ? .green : .primary)
+                                .lineLimit(1)
+                        }
+
+                        if let etaDate = group.firstETA.etaDate {
+                            Text(etaDate.formatted(date: .omitted, time: .shortened))
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                    }
+                    .fixedSize(horizontal: true, vertical: false)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            // Tier 2: Metadata pills + action buttons
+            HStack(spacing: 8) {
+                HStack(spacing: 6) {
+                    if group.isJointOperated {
+                        OperatorBadgePill(busOperator: group.firstETA.busOperator, compact: true)
+                    }
+                    if let fare = matchedRoute?.formattedFare {
+                        FareBadgePill(text: fare)
+                    }
+                    if !group.subsequentETAs.isEmpty {
+                        Button {
+                            onToggleExpand()
+                        } label: {
+                            HStack(spacing: 3) {
+                                Text("+\(group.subsequentETAs.count)")
+                                Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                                    .font(.system(size: 8.5, weight: .bold))
+                            }
+                            .font(.caption2.bold())
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2.5)
+                            .background(.quaternary, in: Capsule())
                             .foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
-                    .help(LocalizationHelper.text(en: "Show full route on map", tc: "在地圖顯示完整路線"))
-                }
-
-                // Pin route to top
-                Button {
-                    favoritesService.togglePinnedRoute(group.firstETA)
-                } label: {
-                    Image(systemName: isPinned ? "star.fill" : "star")
-                        .foregroundStyle(isPinned ? .yellow : .secondary)
-                        .font(.caption)
-                }
-                .buttonStyle(.plain)
-                .help(LocalizationHelper.text(en: "Pin route to top", tc: "置頂此路線"))
-
-                // Pin live countdown to Menu Bar (macOS) / Lock Screen & Dynamic Island (iOS)
-                if group.firstETA.etaDate != nil {
-                    let tracking = liveActivityManager.isTracking(group.firstETA)
-                    Button {
-                        if tracking {
-                            liveActivityManager.stopTracking()
-                        } else {
-                            liveActivityManager.startTracking(
-                                eta: group.firstETA,
-                                stop: stop,
-                                allGroupETAs: group.departures
-                            )
+                            .fixedSize()
                         }
-                    } label: {
-                        Image(systemName: tracking ? "timer.circle.fill" : "timer")
-                            .foregroundStyle(tracking ? .blue : .secondary)
-                            .font(.subheadline)
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
-                    .help(
-                        LocalizationHelper.text(
-                            en: "Live countdown (Menu Bar / Lock Screen)",
-                            tc: "實時倒數（選單列 / 鎖定畫面）"
-                        )
-                    )
                 }
 
-                reminderMenu(for: group.firstETA)
+                Spacer(minLength: 8)
+
+                HStack(spacing: 12) {
+                    // Open full route polyline & timetable
+                    if let onOpenRouteMap {
+                        Button {
+                            onOpenRouteMap()
+                        } label: {
+                            Image(systemName: "map")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .help(LocalizationHelper.text(en: "Show full route on map", tc: "在地圖顯示完整路線"))
+                    }
+
+                    // Pin route to top
+                    Button {
+                        favoritesService.togglePinnedRoute(group.firstETA)
+                    } label: {
+                        Image(systemName: isPinned ? "star.fill" : "star")
+                            .foregroundStyle(isPinned ? .yellow : .secondary)
+                            .font(.caption)
+                    }
+                    .buttonStyle(.plain)
+                    .help(LocalizationHelper.text(en: "Pin route to top", tc: "置頂此路線"))
+
+                    // Pin live countdown to Menu Bar (macOS) / Lock Screen & Dynamic Island (iOS)
+                    if group.firstETA.etaDate != nil {
+                        let tracking = liveActivityManager.isTracking(group.firstETA)
+                        Button {
+                            if tracking {
+                                liveActivityManager.stopTracking()
+                            } else {
+                                liveActivityManager.startTracking(
+                                    eta: group.firstETA,
+                                    stop: stop,
+                                    allGroupETAs: group.departures
+                                )
+                            }
+                        } label: {
+                            Image(systemName: tracking ? "timer.circle.fill" : "timer")
+                                .foregroundStyle(tracking ? .blue : .secondary)
+                                .font(.subheadline)
+                        }
+                        .buttonStyle(.plain)
+                        .help(
+                            LocalizationHelper.text(
+                                en: "Live countdown (Menu Bar / Lock Screen)",
+                                tc: "實時倒數（選單列 / 鎖定畫面）"
+                            )
+                        )
+                    }
+
+                    reminderMenu(for: group.firstETA)
+                }
+                .fixedSize()
             }
 
             if isExpanded && !group.subsequentETAs.isEmpty {
@@ -500,6 +524,7 @@ private struct GroupedETARowView: View {
                                         .foregroundStyle(.secondary)
                                 }
                             }
+                            .fixedSize(horizontal: true, vertical: false)
 
                             reminderMenu(for: nextETA)
                         }

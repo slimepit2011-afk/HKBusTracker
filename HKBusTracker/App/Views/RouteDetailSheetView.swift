@@ -185,12 +185,15 @@ struct RouteDetailSheetView: View {
                     Text(stop.localizedName)
                         .font(.subheadline.bold())
                         .foregroundStyle(.primary)
-                        .lineLimit(1)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
 
                     Text(LocalizationHelper.formatDistance(distance))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
+                .layoutPriority(1)
 
                 Spacer()
 
@@ -230,7 +233,9 @@ struct RouteDetailSheetView: View {
                         Text(stop.localizedName)
                             .font(.subheadline.weight(isClosest ? .bold : .medium))
                             .foregroundStyle(.primary)
-                            .lineLimit(1)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
 
                         if isClosest {
                             Text(LocalizationHelper.text(en: "Closest", tc: "最近"))
@@ -239,6 +244,7 @@ struct RouteDetailSheetView: View {
                                 .padding(.vertical, 1)
                                 .background(.blue.opacity(0.16), in: Capsule())
                                 .foregroundStyle(.blue)
+                                .fixedSize()
                         }
                     }
 
@@ -256,6 +262,7 @@ struct RouteDetailSheetView: View {
                         }
                     }
                 }
+                .layoutPriority(1)
 
                 Spacer()
 
@@ -271,31 +278,34 @@ struct RouteDetailSheetView: View {
 
     @ViewBuilder
     private func etaBadge(eta: BusETA?, referenceDate: Date) -> some View {
-        if let eta {
-            VStack(alignment: .trailing, spacing: 1) {
-                let mins = eta.minutesRemaining(from: referenceDate)
-                HStack(spacing: 4) {
-                    if let mins, mins <= 2 {
-                        ImminentArrivalDot()
+        Group {
+            if let eta {
+                VStack(alignment: .trailing, spacing: 1) {
+                    let mins = eta.minutesRemaining(from: referenceDate)
+                    HStack(spacing: 4) {
+                        if let mins, mins <= 2 {
+                            ImminentArrivalDot()
+                        }
+                        Text(eta.formattedCountdown(from: referenceDate))
+                            .font(.caption.monospacedDigit().bold())
+                            .foregroundStyle((mins ?? 99) <= 1 ? .green : .primary)
                     }
-                    Text(eta.formattedCountdown(from: referenceDate))
-                        .font(.caption.monospacedDigit().bold())
-                        .foregroundStyle((mins ?? 99) <= 1 ? .green : .primary)
-                }
 
-                if let etaDate = eta.etaDate {
-                    Text(etaDate.formatted(date: .omitted, time: .shortened))
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(.secondary)
+                    if let etaDate = eta.etaDate {
+                        Text(etaDate.formatted(date: .omitted, time: .shortened))
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
                 }
+            } else if viewModel.isLoadingRouteETAs {
+                ProgressView()
+                    .controlSize(.mini)
+            } else {
+                Text("—")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
             }
-        } else if viewModel.isLoadingRouteETAs {
-            ProgressView()
-                .controlSize(.mini)
-        } else {
-            Text("—")
-                .font(.caption)
-                .foregroundStyle(.tertiary)
         }
+        .fixedSize(horizontal: true, vertical: false)
     }
 }
