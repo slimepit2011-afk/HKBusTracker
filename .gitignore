@@ -1,0 +1,21 @@
+# Swift Package Manager / Build artifacts
+.build/
+.swiftpm/
+DerivedData/
+*.xcarchive
+*.ipa
+*.dSYM.zip
+*.dSYM
+
+# Prebuilt app bundle (keep source clean)
+HKBusTracker.app/
+
+# Xcode user state
+xcuserdata/
+*.xcuserdatad/
+*.xcworkspace/xcuserdata/
+*.xcodeproj/xcuserdata/
+
+# macOS
+.DS_Store
+._*

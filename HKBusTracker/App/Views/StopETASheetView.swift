@@ -1,0 +1,648 @@
+import HKBusCore
+import SwiftUI
+
+/// V2 Live ETA inspector/sheet for a selected stop or rail station.
+/// Groups departures by route (showing next arrival + `+N` expandable subsequent times),
+/// supports inline route filtering at busy interchanges, shows Octopus fares, and pins live countdowns & reminders.
+struct StopETASheetView: View {
+    let stop: BusStop
+    @ObservedObject var viewModel: BusMapViewModel
+    @ObservedObject var favoritesService: FavoritesService
+    @ObservedObject private var notificationService = NotificationService.shared
+    @ObservedObject private var liveActivityManager = LiveActivityManager.shared
+    @ObservedObject private var languageSettings = LanguageSettings.shared
+
+    var onSelectRoute: ((BusRoute) -> Void)? = nil
+    var onClose: () -> Void
+
+    @State private var expandedGroupIDs: Set<String> = []
+    @State private var routeFilterQuery: String = ""
+    @State private var customReminderETA: BusETA?
+    @State private var customLeadMinutes: Int = 10
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            headerView
+            Divider()
+            contentView
+        }
+        .background(.background)
+        .onChange(of: stop.id) { _, _ in
+            routeFilterQuery = ""
+            expandedGroupIDs = []
+        }
+        .sheet(item: $customReminderETA) { eta in
+            CustomReminderSheet(
+                eta: eta,
+                stop: stop,
+                leadMinutes: $customLeadMinutes,
+                onSchedule: { mins in
+                    Task {
+                        await notificationService.scheduleReminder(for: eta, stop: stop, leadMinutes: mins)
+                    }
+                    customReminderETA = nil
+                },
+                onCancel: {
+                    customReminderETA = nil
+                }
+            )
+            #if os(iOS)
+            .presentationDetents([.height(260)])
+            #endif
+        }
+    }
+
+    private var headerView: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 10) {
+                HStack(spacing: 4) {
+                    ForEach(stop.operators, id: \.self) { op in
+                        OperatorBadgePill(busOperator: op)
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(stop.localizedName)
+                        .font(.headline)
+                        .lineLimit(2)
+
+                    if !stop.alternateName.isEmpty && stop.alternateName != stop.localizedName {
+                        Text(stop.alternateName)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+
+                Spacer()
+
+                Button {
+                    favoritesService.toggle(stop)
+                } label: {
+                    Image(systemName: favoritesService.isFavorite(stop) ? "heart.fill" : "heart")
+                        .foregroundStyle(favoritesService.isFavorite(stop) ? .red : .secondary)
+                        .font(.title3)
+                }
+                .buttonStyle(.plain)
+                .help(LocalizationHelper.text(en: "Toggle Favorite", tc: "收藏車站"))
+
+                Button {
+                    onClose()
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                        .font(.title3)
+                }
+                .buttonStyle(.plain)
+            }
+
+            HStack(spacing: 8) {
+                if viewModel.isLoadingETAs {
+                    ProgressView()
+                        .controlSize(.small)
+                }
+                if let updated = viewModel.lastETARefresh {
+                    Text(
+                        LocalizationHelper.text(
+                            en: "Auto-refresh 30s • Updated \(updated.formatted(date: .omitted, time: .shortened))",
+                            tc: "每30秒自動更新 • \(updated.formatted(date: .omitted, time: .shortened))"
+                        )
+                    )
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                } else {
+                    Text(LocalizationHelper.text(en: "Fetching live ETAs…", tc: "正在載入實時到站時間…"))
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+
+                Spacer()
+
+                Button {
+                    Task { await viewModel.refreshCurrentStopETAs() }
+                } label: {
+                    Label(
+                        LocalizationHelper.text(en: "Refresh", tc: "更新"),
+                        systemImage: "arrow.clockwise"
+                    )
+                    .font(.caption.weight(.medium))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(viewModel.isLoadingETAs)
+            }
+
+            if stop.busOperator != .mtr && stop.busOperator != .lrt {
+                Text(
+                    LocalizationHelper.text(
+                        en: "Showing -30s early safety buffer • Tap route for subsequent departures",
+                        tc: "已提早 30 秒顯示預計到達時間 • 點擊路線查看後續班次"
+                    )
+                )
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            }
+
+            // Quick inline filter bar when a stop serves many routes
+            if Set(viewModel.etas.map { "\($0.busOperator.rawValue):\($0.route)" }).count > 5 {
+                HStack(spacing: 6) {
+                    Image(systemName: "line.3.horizontal.decrease.circle")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    TextField(
+                        LocalizationHelper.text(
+                            en: "Filter routes at this stop…",
+                            tc: "篩選此站路線或目的地…"
+                        ),
+                        text: $routeFilterQuery
+                    )
+                    .textFieldStyle(.plain)
+                    .font(.caption)
+
+                    if !routeFilterQuery.isEmpty {
+                        Button {
+                            routeFilterQuery = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 6)
+                .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
+
+            if let tracked = liveActivityManager.trackedBus {
+                Label(
+                    LocalizationHelper.text(
+                        en: "Live pinned: \(tracked.busOperator.displayName) \(tracked.route)",
+                        tc: "已釘選實時倒數：\(tracked.busOperator.displayName) \(tracked.route)"
+                    ),
+                    systemImage: "timer.circle.fill"
+                )
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(.blue)
+            }
+
+            if let note = notificationService.lastScheduledMessage {
+                Label(note, systemImage: "bell.badge.fill")
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(.tint)
+            }
+        }
+        .padding(14)
+    }
+
+    private var filteredETAs: [BusETA] {
+        let q = routeFilterQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return viewModel.etas }
+        return viewModel.etas.filter {
+            $0.route.lowercased().contains(q)
+                || $0.destinationEN.lowercased().contains(q)
+                || $0.destinationTC.lowercased().contains(q)
+        }
+    }
+
+    @ViewBuilder
+    private var contentView: some View {
+        if let error = viewModel.etaError, viewModel.etas.isEmpty {
+            ContentUnavailableView {
+                Label(
+                    LocalizationHelper.text(en: "Unable to Load ETAs", tc: "無法載入到站時間"),
+                    systemImage: "wifi.exclamationmark"
+                )
+            } description: {
+                Text(error)
+            } actions: {
+                Button(LocalizationHelper.text(en: "Retry", tc: "重試")) {
+                    Task { await viewModel.refreshCurrentStopETAs() }
+                }
+                .buttonStyle(.borderedProminent)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if viewModel.etas.isEmpty && !viewModel.isLoadingETAs {
+            ContentUnavailableView(
+                LocalizationHelper.text(en: "No Upcoming Departures", tc: "暫無即將到達班次"),
+                systemImage: "bus",
+                description: Text(
+                    LocalizationHelper.text(
+                        en: "No departures scheduled in the near term for this stop.",
+                        tc: "此站暫時沒有即將開出的班次。"
+                    )
+                )
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            TimelineView(.periodic(from: .now, by: 15)) { context in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 9) {
+                        let pool = filteredETAs
+                        if stop.isCombinedBusStop {
+                            ForEach(stop.operators, id: \.self) { op in
+                                let opGroups = groupedETAs(for: pool.filter { $0.busOperator == op })
+                                HStack(spacing: 6) {
+                                    OperatorBadgePill(busOperator: op, compact: true)
+                                    Text("\(opGroups.count) \(LocalizationHelper.text(en: "routes", tc: "條路線"))")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                                .padding(.top, 4)
+
+                                if opGroups.isEmpty {
+                                    Text(
+                                        LocalizationHelper.text(
+                                            en: "No matching routes",
+                                            tc: "沒有符合條件的路線"
+                                        )
+                                    )
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .padding(.vertical, 4)
+                                } else {
+                                    ForEach(opGroups) { group in
+                                        groupRow(group, referenceDate: context.date)
+                                    }
+                                }
+                            }
+                        } else {
+                            let groups = groupedETAs(for: pool)
+                            ForEach(groups) { group in
+                                groupRow(group, referenceDate: context.date)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                }
+            }
+        }
+    }
+
+    private func groupRow(_ group: ETARouteGroup, referenceDate: Date) -> some View {
+        let matchedRoute = viewModel.routeMetadata(for: group.firstETA)
+        return GroupedETARowView(
+            group: group,
+            stop: stop,
+            matchedRoute: matchedRoute,
+            referenceDate: referenceDate,
+            isExpanded: expandedGroupIDs.contains(group.id),
+            favoritesService: favoritesService,
+            notificationService: notificationService,
+            liveActivityManager: liveActivityManager,
+            onToggleExpand: {
+                withAnimation(.snappy(duration: 0.22)) {
+                    if expandedGroupIDs.contains(group.id) {
+                        expandedGroupIDs.remove(group.id)
+                    } else {
+                        expandedGroupIDs.insert(group.id)
+                    }
+                }
+            },
+            onOpenRouteMap: matchedRoute.flatMap { route in
+                onSelectRoute.map { cb in { cb(route) } }
+            },
+            onRequestCustomReminder: { eta in
+                customLeadMinutes = max(1, min(10, (eta.minutesRemaining() ?? 10) - 1))
+                customReminderETA = eta
+            }
+        )
+    }
+
+    private func groupedETAs(for items: [BusETA]) -> [ETARouteGroup] {
+        var order: [String] = []
+        var buckets: [String: [BusETA]] = [:]
+
+        for eta in items {
+            let key = "\(eta.busOperator.rawValue):\(eta.route):\(eta.direction):\(eta.localizedDestination)"
+            if buckets[key] == nil {
+                order.append(key)
+                buckets[key] = [eta]
+            } else {
+                buckets[key]?.append(eta)
+            }
+        }
+
+        let groups = order.compactMap { key -> ETARouteGroup? in
+            guard let list = buckets[key], let first = list.first else { return nil }
+            return ETARouteGroup(
+                id: key,
+                firstETA: first,
+                subsequentETAs: Array(list.dropFirst())
+            )
+        }
+
+        return groups.sorted { lhs, rhs in
+            let lPinned = favoritesService.isRoutePinned(lhs.firstETA)
+            let rPinned = favoritesService.isRoutePinned(rhs.firstETA)
+            if lPinned != rPinned { return lPinned }
+            return false
+        }
+    }
+}
+
+private struct ETARouteGroup: Identifiable {
+    let id: String
+    let firstETA: BusETA
+    let subsequentETAs: [BusETA]
+}
+
+private struct GroupedETARowView: View {
+    let group: ETARouteGroup
+    let stop: BusStop
+    let matchedRoute: BusRoute?
+    let referenceDate: Date
+    let isExpanded: Bool
+    @ObservedObject var favoritesService: FavoritesService
+    @ObservedObject var notificationService: NotificationService
+    @ObservedObject var liveActivityManager: LiveActivityManager
+    var onToggleExpand: () -> Void
+    var onOpenRouteMap: (() -> Void)?
+    var onRequestCustomReminder: (BusETA) -> Void
+
+    var body: some View {
+        let isPinned = favoritesService.isRoutePinned(group.firstETA)
+        let mins = group.firstETA.minutesRemaining(from: referenceDate)
+
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Button {
+                    if !group.subsequentETAs.isEmpty {
+                        onToggleExpand()
+                    }
+                } label: {
+                    HStack(spacing: 10) {
+                        RouteCodePlate(
+                            busOperator: group.firstETA.busOperator,
+                            routeCode: group.firstETA.route,
+                            large: true
+                        )
+
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(
+                                LocalizationHelper.text(
+                                    en: "To \(group.firstETA.localizedDestination)",
+                                    tc: "往 \(group.firstETA.localizedDestination)"
+                                )
+                            )
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+
+                            HStack(spacing: 5) {
+                                if let fare = matchedRoute?.formattedFare {
+                                    FareBadgePill(text: fare)
+                                }
+                                if !group.firstETA.localizedRemarks.isEmpty {
+                                    Text(group.firstETA.localizedRemarks)
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                                if !group.subsequentETAs.isEmpty {
+                                    Text("+\(group.subsequentETAs.count)")
+                                        .font(.caption2.bold())
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 1)
+                                        .background(.quaternary, in: Capsule())
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+
+                        Spacer(minLength: 4)
+
+                        VStack(alignment: .trailing, spacing: 2) {
+                            HStack(spacing: 5) {
+                                if let mins, mins <= 2 {
+                                    ImminentArrivalDot()
+                                }
+                                Text(group.firstETA.formattedCountdown(from: referenceDate))
+                                    .font(.subheadline.monospacedDigit().bold())
+                                    .foregroundStyle((mins ?? 99) <= 1 ? .green : .primary)
+                            }
+
+                            if let etaDate = group.firstETA.etaDate {
+                                Text(etaDate.formatted(date: .omitted, time: .shortened))
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+
+                        if !group.subsequentETAs.isEmpty {
+                            Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.tertiary)
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                // Open full route polyline & timetable
+                if let onOpenRouteMap {
+                    Button {
+                        onOpenRouteMap()
+                    } label: {
+                        Image(systemName: "map")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .help(LocalizationHelper.text(en: "Show full route on map", tc: "在地圖顯示完整路線"))
+                }
+
+                // Pin route to top
+                Button {
+                    favoritesService.togglePinnedRoute(group.firstETA)
+                } label: {
+                    Image(systemName: isPinned ? "star.fill" : "star")
+                        .foregroundStyle(isPinned ? .yellow : .secondary)
+                        .font(.caption)
+                }
+                .buttonStyle(.plain)
+                .help(LocalizationHelper.text(en: "Pin route to top", tc: "置頂此路線"))
+
+                // Pin live countdown to Menu Bar (macOS) / Lock Screen & Dynamic Island (iOS)
+                if group.firstETA.etaDate != nil {
+                    let tracking = liveActivityManager.isTracking(group.firstETA)
+                    Button {
+                        if tracking {
+                            liveActivityManager.stopTracking()
+                        } else {
+                            liveActivityManager.startTracking(eta: group.firstETA, stop: stop)
+                        }
+                    } label: {
+                        Image(systemName: tracking ? "timer.circle.fill" : "timer")
+                            .foregroundStyle(tracking ? .blue : .secondary)
+                            .font(.subheadline)
+                    }
+                    .buttonStyle(.plain)
+                    .help(
+                        LocalizationHelper.text(
+                            en: "Live countdown (Menu Bar / Lock Screen)",
+                            tc: "實時倒數（選單列 / 鎖定畫面）"
+                        )
+                    )
+                }
+
+                reminderMenu(for: group.firstETA)
+            }
+
+            if isExpanded && !group.subsequentETAs.isEmpty {
+                Divider()
+                    .padding(.vertical, 2)
+                VStack(spacing: 6) {
+                    ForEach(group.subsequentETAs) { nextETA in
+                        HStack(spacing: 10) {
+                            Text(LocalizationHelper.text(en: "Next", tc: "下班"))
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .frame(minWidth: 52)
+
+                            if !nextETA.localizedRemarks.isEmpty {
+                                Text(nextETA.localizedRemarks)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            } else if let hours = matchedRoute?.formattedServiceHours {
+                                Text(hours)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+
+                            Spacer()
+
+                            VStack(alignment: .trailing, spacing: 1) {
+                                let nMins = nextETA.minutesRemaining(from: referenceDate)
+                                Text(nextETA.formattedCountdown(from: referenceDate))
+                                    .font(.caption.monospacedDigit().bold())
+                                    .foregroundStyle((nMins ?? 99) <= 1 ? .green : .primary)
+
+                                if let etaDate = nextETA.etaDate {
+                                    Text(etaDate.formatted(date: .omitted, time: .shortened))
+                                        .font(.caption2.monospacedDigit())
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+
+                            reminderMenu(for: nextETA)
+                        }
+                        .padding(.vertical, 2)
+                        .padding(.leading, 4)
+                    }
+                }
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
+        .padding(10)
+        .transitCard(highlighted: isPinned, accent: .yellow)
+    }
+
+    @ViewBuilder
+    private func reminderMenu(for eta: BusETA) -> some View {
+        if eta.etaDate != nil {
+            let isScheduled = notificationService.scheduledETAIDs.contains(eta.id)
+            Menu {
+                if isScheduled {
+                    Button(role: .destructive) {
+                        notificationService.cancelReminder(for: eta)
+                    } label: {
+                        Label(
+                            LocalizationHelper.text(en: "Cancel Reminder", tc: "取消提示"),
+                            systemImage: "bell.slash"
+                        )
+                    }
+                } else {
+                    let remaining = eta.minutesRemaining(from: referenceDate) ?? 0
+                    ForEach([5, 15, 20], id: \.self) { lead in
+                        Button {
+                            Task {
+                                await notificationService.scheduleReminder(for: eta, stop: stop, leadMinutes: lead)
+                            }
+                        } label: {
+                            Text(
+                                LocalizationHelper.text(
+                                    en: "Remind \(lead) min before",
+                                    tc: "到站前 \(lead) 分鐘提示"
+                                )
+                            )
+                        }
+                        .disabled(remaining <= lead)
+                    }
+                    Divider()
+                    Button {
+                        onRequestCustomReminder(eta)
+                    } label: {
+                        Label(
+                            LocalizationHelper.text(en: "Custom time…", tc: "自訂時間…"),
+                            systemImage: "slider.horizontal.3"
+                        )
+                    }
+                }
+            } label: {
+                Image(systemName: isScheduled ? "bell.fill" : "bell")
+                    .foregroundStyle(isScheduled ? .orange : .secondary)
+                    .font(.subheadline)
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .help(LocalizationHelper.text(en: "Remind me for this departure", tc: "設定到站提示"))
+        }
+    }
+}
+
+private struct CustomReminderSheet: View {
+    let eta: BusETA
+    let stop: BusStop
+    @Binding var leadMinutes: Int
+    var onSchedule: (Int) -> Void
+    var onCancel: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text(
+                LocalizationHelper.text(
+                    en: "Custom Reminder • \(eta.busOperator.displayName) \(eta.route)",
+                    tc: "自訂提示 • \(eta.busOperator.displayName) \(eta.route)"
+                )
+            )
+            .font(.headline)
+
+            Text(
+                LocalizationHelper.text(
+                    en: "At \(stop.localizedName) → \(eta.localizedDestination)",
+                    tc: "於 \(stop.localizedName) 往 \(eta.localizedDestination)"
+                )
+            )
+            .font(.caption)
+            .foregroundStyle(.secondary)
+
+            Stepper(value: $leadMinutes, in: 1...120) {
+                Text(
+                    LocalizationHelper.text(
+                        en: "Notify \(leadMinutes) min before arrival",
+                        tc: "到站前 \(leadMinutes) 分鐘提示"
+                    )
+                )
+                .font(.subheadline.weight(.medium))
+            }
+
+            HStack {
+                Spacer()
+                Button(LocalizationHelper.text(en: "Cancel", tc: "取消"), role: .cancel) {
+                    onCancel()
+                }
+                Button(LocalizationHelper.text(en: "Set Reminder", tc: "設定提示")) {
+                    onSchedule(leadMinutes)
+                }
+                .buttonStyle(.borderedProminent)
+            }
+        }
+        .padding(20)
+        .frame(minWidth: 320)
+    }
+}

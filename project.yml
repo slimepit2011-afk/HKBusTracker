@@ -1,0 +1,44 @@
+name: HKBusTracker
+options:
+  bundleIdPrefix: com.hkbus
+  deploymentTarget:
+    iOS: "17.0"
+    macOS: "14.0"
+packages:
+  HKBusCore:
+    path: .
+targets:
+  HKBusTracker:
+    type: application
+    platform: [iOS, macOS]
+    sources:
+      - path: HKBusTracker/App
+    info:
+      path: HKBusTracker/Info.plist
+    dependencies:
+      - package: HKBusCore
+        product: HKBusCore
+      - target: HKBusWidgetExtension
+        platformFilter: iOS
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.hkbus.HKBusTracker
+        SWIFT_VERSION: "5.9"
+        ENABLE_APP_SANDBOX: YES
+        ENABLE_OUTGOING_NETWORK_CONNECTIONS: YES
+        INFOPLIST_FILE: HKBusTracker/Info.plist
+  HKBusWidgetExtension:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: HKBusWidgetExtension
+    info:
+      path: HKBusWidgetExtension/Info.plist
+    dependencies:
+      - package: HKBusCore
+        product: HKBusCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.hkbus.HKBusTracker.LiveActivity
+        SWIFT_VERSION: "5.9"
+        INFOPLIST_FILE: HKBusWidgetExtension/Info.plist

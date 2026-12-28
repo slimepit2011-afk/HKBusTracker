@@ -1,0 +1,420 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 60;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		AA0000010000000000000001 /* HKBusTrackerApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000001 /* HKBusTrackerApp.swift */; };
+		AA0000020000000000000001 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000020000000000000001 /* ContentView.swift */; };
+		AA0000030000000000000001 /* BusMapView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000030000000000000001 /* BusMapView.swift */; };
+		AA0000040000000000000001 /* StopETASheetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000040000000000000001 /* StopETASheetView.swift */; };
+		AA0000050000000000000001 /* SearchAndNearbyView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000050000000000000001 /* SearchAndNearbyView.swift */; };
+		AA0000060000000000000001 /* RouteDetailSheetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000060000000000000001 /* RouteDetailSheetView.swift */; };
+		AA0000120000000000000001 /* TripPlannerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000120000000000000001 /* TripPlannerView.swift */; };
+		AA0000130000000000000001 /* TripNavigationBannerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000130000000000000001 /* TripNavigationBannerView.swift */; };
+		AA0000140000000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = BB0000140000000000000001 /* Assets.xcassets */; };
+		AA0000150000000000000001 /* TripItineraryDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000150000000000000001 /* TripItineraryDetailView.swift */; };
+		AA0000160000000000000001 /* TransitTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000160000000000000001 /* TransitTheme.swift */; };
+		AA0000070000000000000001 /* HKBusCore in Frameworks */ = {isa = PBXBuildFile; productRef = DD0000010000000000000001 /* HKBusCore */; };
+		AA0000080000000000000001 /* BusLiveActivityWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000080000000000000001 /* BusLiveActivityWidget.swift */; };
+		AA0000090000000000000001 /* HKBusCore in Frameworks */ = {isa = PBXBuildFile; productRef = DD0000020000000000000001 /* HKBusCore */; };
+		AA0000100000000000000001 /* HKBusWidgetExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = BB0000100000000000000001 /* HKBusWidgetExtension.appex */; platformFilter = ios; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		CC0000010000000000000001 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = EE0000010000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = TT0000020000000000000001;
+			remoteInfo = HKBusWidgetExtension;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		PP0000010000000000000001 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				AA0000100000000000000001 /* HKBusWidgetExtension.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		BB0000010000000000000001 /* HKBusTrackerApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HKBusTrackerApp.swift; sourceTree = "<group>"; };
+		BB0000020000000000000001 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
+		BB0000030000000000000001 /* BusMapView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BusMapView.swift; sourceTree = "<group>"; };
+		BB0000040000000000000001 /* StopETASheetView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StopETASheetView.swift; sourceTree = "<group>"; };
+		BB0000050000000000000001 /* SearchAndNearbyView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchAndNearbyView.swift; sourceTree = "<group>"; };
+		BB0000060000000000000001 /* RouteDetailSheetView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouteDetailSheetView.swift; sourceTree = "<group>"; };
+		BB0000120000000000000001 /* TripPlannerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TripPlannerView.swift; sourceTree = "<group>"; };
+		BB0000130000000000000001 /* TripNavigationBannerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TripNavigationBannerView.swift; sourceTree = "<group>"; };
+		BB0000140000000000000001 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		BB0000150000000000000001 /* TripItineraryDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TripItineraryDetailView.swift; sourceTree = "<group>"; };
+		BB0000160000000000000001 /* TransitTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransitTheme.swift; sourceTree = "<group>"; };
+		BB0000070000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		BB0000080000000000000001 /* BusLiveActivityWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BusLiveActivityWidget.swift; sourceTree = "<group>"; };
+		BB0000090000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		BB0000100000000000000001 /* HKBusWidgetExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = HKBusWidgetExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		BB0000110000000000000001 /* HKBusTracker.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = HKBusTracker.app; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		FF0000010000000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA0000070000000000000001 /* HKBusCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		FF0000020000000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA0000090000000000000001 /* HKBusCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		GG0000010000000000000001 = {
+			isa = PBXGroup;
+			children = (
+				GG0000020000000000000001 /* HKBusTracker */,
+				GG0000050000000000000001 /* HKBusWidgetExtension */,
+				GG0000060000000000000001 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		GG0000020000000000000001 /* HKBusTracker */ = {
+			isa = PBXGroup;
+			children = (
+				GG0000030000000000000001 /* App */,
+				BB0000140000000000000001 /* Assets.xcassets */,
+				BB0000070000000000000001 /* Info.plist */,
+			);
+			path = HKBusTracker;
+			sourceTree = "<group>";
+		};
+		GG0000030000000000000001 /* App */ = {
+			isa = PBXGroup;
+			children = (
+				BB0000010000000000000001 /* HKBusTrackerApp.swift */,
+				GG0000040000000000000001 /* Views */,
+			);
+			path = App;
+			sourceTree = "<group>";
+		};
+		GG0000040000000000000001 /* Views */ = {
+			isa = PBXGroup;
+			children = (
+				BB0000020000000000000001 /* ContentView.swift */,
+				BB0000030000000000000001 /* BusMapView.swift */,
+				BB0000040000000000000001 /* StopETASheetView.swift */,
+				BB0000050000000000000001 /* SearchAndNearbyView.swift */,
+				BB0000060000000000000001 /* RouteDetailSheetView.swift */,
+				BB0000120000000000000001 /* TripPlannerView.swift */,
+				BB0000130000000000000001 /* TripNavigationBannerView.swift */,
+				BB0000150000000000000001 /* TripItineraryDetailView.swift */,
+				BB0000160000000000000001 /* TransitTheme.swift */,
+			);
+			path = Views;
+			sourceTree = "<group>";
+		};
+		GG0000050000000000000001 /* HKBusWidgetExtension */ = {
+			isa = PBXGroup;
+			children = (
+				BB0000080000000000000001 /* BusLiveActivityWidget.swift */,
+				BB0000090000000000000001 /* Info.plist */,
+			);
+			path = HKBusWidgetExtension;
+			sourceTree = "<group>";
+		};
+		GG0000060000000000000001 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				BB0000110000000000000001 /* HKBusTracker.app */,
+				BB0000100000000000000001 /* HKBusWidgetExtension.appex */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		TT0000010000000000000001 /* HKBusTracker */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = CL0000020000000000000001 /* Build configuration list for PBXNativeTarget "HKBusTracker" */;
+			buildPhases = (
+				SS0000010000000000000001 /* Sources */,
+				RR0000010000000000000001 /* Resources */,
+				FF0000010000000000000001 /* Frameworks */,
+				PP0000010000000000000001 /* Embed Foundation Extensions */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				TD0000010000000000000001 /* PBXTargetDependency */,
+			);
+			name = HKBusTracker;
+			packageProductDependencies = (
+				DD0000010000000000000001 /* HKBusCore */,
+			);
+			productName = HKBusTracker;
+			productReference = BB0000110000000000000001 /* HKBusTracker.app */;
+			productType = "com.apple.product-type.application";
+		};
+		TT0000020000000000000001 /* HKBusWidgetExtension */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = CL0000030000000000000001 /* Build configuration list for PBXNativeTarget "HKBusWidgetExtension" */;
+			buildPhases = (
+				SS0000020000000000000001 /* Sources */,
+				FF0000020000000000000001 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = HKBusWidgetExtension;
+			packageProductDependencies = (
+				DD0000020000000000000001 /* HKBusCore */,
+			);
+			productName = HKBusWidgetExtension;
+			productReference = BB0000100000000000000001 /* HKBusWidgetExtension.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		EE0000010000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1600;
+				LastUpgradeCheck = 1600;
+			};
+			buildConfigurationList = CL0000010000000000000001 /* Build configuration list for PBXProject "HKBusTracker" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				"zh-Hant",
+				Base,
+			);
+			mainGroup = GG0000010000000000000001;
+			packageReferences = (
+				PK0000010000000000000001 /* XCLocalSwiftPackageReference "." */,
+			);
+			productRefGroup = GG0000060000000000000001 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				TT0000010000000000000001 /* HKBusTracker */,
+				TT0000020000000000000001 /* HKBusWidgetExtension */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		RR0000010000000000000001 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA0000140000000000000001 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		SS0000010000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA0000010000000000000001 /* HKBusTrackerApp.swift in Sources */,
+				AA0000020000000000000001 /* ContentView.swift in Sources */,
+				AA0000030000000000000001 /* BusMapView.swift in Sources */,
+				AA0000040000000000000001 /* StopETASheetView.swift in Sources */,
+				AA0000050000000000000001 /* SearchAndNearbyView.swift in Sources */,
+				AA0000060000000000000001 /* RouteDetailSheetView.swift in Sources */,
+				AA0000120000000000000001 /* TripPlannerView.swift in Sources */,
+				AA0000130000000000000001 /* TripNavigationBannerView.swift in Sources */,
+				AA0000150000000000000001 /* TripItineraryDetailView.swift in Sources */,
+				AA0000160000000000000001 /* TransitTheme.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		SS0000020000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA0000080000000000000001 /* BusLiveActivityWidget.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		TD0000010000000000000001 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			platformFilter = ios;
+			target = TT0000020000000000000001 /* HKBusWidgetExtension */;
+			targetProxy = CC0000010000000000000001 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		BC0000010000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				SDKROOT = auto;
+				SWIFT_VERSION = 5.9;
+			};
+			name = Debug;
+		};
+		BC0000020000000000000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				SDKROOT = auto;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.9;
+			};
+			name = Release;
+		};
+		BC0000030000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = 8SBYARZ5T9;
+				ENABLE_APP_SANDBOX = YES;
+				ENABLE_OUTGOING_NETWORK_CONNECTIONS = YES;
+				INFOPLIST_FILE = HKBusTracker/Info.plist;
+				PRODUCT_BUNDLE_IDENTIFIER = com.hkbus.HKBusTracker;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		BC0000040000000000000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = 8SBYARZ5T9;
+				ENABLE_APP_SANDBOX = YES;
+				ENABLE_OUTGOING_NETWORK_CONNECTIONS = YES;
+				INFOPLIST_FILE = HKBusTracker/Info.plist;
+				PRODUCT_BUNDLE_IDENTIFIER = com.hkbus.HKBusTracker;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		BC0000050000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = 8SBYARZ5T9;
+				INFOPLIST_FILE = HKBusWidgetExtension/Info.plist;
+				PRODUCT_BUNDLE_IDENTIFIER = com.hkbus.HKBusTracker.LiveActivity;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		BC0000060000000000000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = 8SBYARZ5T9;
+				INFOPLIST_FILE = HKBusWidgetExtension/Info.plist;
+				PRODUCT_BUNDLE_IDENTIFIER = com.hkbus.HKBusTracker.LiveActivity;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		CL0000010000000000000001 /* Build configuration list for PBXProject "HKBusTracker" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				BC0000010000000000000001 /* Debug */,
+				BC0000020000000000000001 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		CL0000020000000000000001 /* Build configuration list for PBXNativeTarget "HKBusTracker" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				BC0000030000000000000001 /* Debug */,
+				BC0000040000000000000001 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		CL0000030000000000000001 /* Build configuration list for PBXNativeTarget "HKBusWidgetExtension" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				BC0000050000000000000001 /* Debug */,
+				BC0000060000000000000001 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		PK0000010000000000000001 /* XCLocalSwiftPackageReference "." */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = .;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		DD0000010000000000000001 /* HKBusCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = PK0000010000000000000001 /* XCLocalSwiftPackageReference "." */;
+			productName = HKBusCore;
+		};
+		DD0000020000000000000001 /* HKBusCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = PK0000010000000000000001 /* XCLocalSwiftPackageReference "." */;
+			productName = HKBusCore;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = EE0000010000000000000001 /* Project object */;
+}
