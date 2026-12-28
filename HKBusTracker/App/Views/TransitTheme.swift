@@ -337,3 +337,192 @@ struct HKWeatherPillView: View {
         }
     }
 }
+
+/// Split crimson/amber route plate for joint-operated KMB & Citybus routes (`聯營線`).
+struct JointRouteCodePlate: View {
+    let routeCode: String
+    var large: Bool = false
+
+    var body: some View {
+        Text(routeCode)
+            .font(.system(large ? .headline : .subheadline, design: .rounded, weight: .bold))
+            .lineLimit(1)
+            .minimumScaleFactor(0.75)
+            .frame(minWidth: large ? 56 : 48)
+            .padding(.vertical, large ? 6 : 4.5)
+            .padding(.horizontal, large ? 9 : 7)
+            .background(
+                LinearGradient(
+                    colors: [BusOperator.kmb.pinColor, BusOperator.kmb.pinColor, BusOperator.citybus.pinColor, BusOperator.citybus.pinColor],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                ),
+                in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+            )
+            .foregroundStyle(.white)
+            .shadow(color: .black.opacity(0.18), radius: 2, y: 1)
+    }
+}
+
+/// Visual horizontal MTR train car diagram highlighting the best carriage (`最佳車廂 / 第X卡`)
+/// and nearest exit (`出口`) for fastest transfer or shortest walk.
+struct MTRCarriageAdviceCard: View {
+    let advice: MTRCarriageAdvice
+    let lineCode: String
+    var compact: Bool = false
+
+    private var lineColor: Color {
+        MTRStationDirectory.lineColor(lineCode)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: compact ? 5 : 7) {
+            HStack(spacing: 6) {
+                Image(systemName: "train.side.front.car")
+                    .font(compact ? .caption2.bold() : .caption.bold())
+                    .foregroundStyle(lineColor)
+
+                Text(
+                    LocalizationHelper.text(
+                        en: "Best Car: \(advice.shortCarLabel) (\(advice.zoneEN))",
+                        tc: "最佳車廂：\(advice.shortCarLabel)（\(advice.zoneTC)）"
+                    )
+                )
+                .font(compact ? .caption2.bold() : .caption.bold())
+                .foregroundStyle(.primary)
+
+                Spacer(minLength: 4)
+
+                if let exit = advice.exitInfo {
+                    Text(exit.shortTitle)
+                        .font(.caption2.bold())
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(lineColor.opacity(0.16), in: Capsule())
+                        .foregroundStyle(lineColor)
+                }
+            }
+
+            // Direction-aware mini train diagram (Car 1 = front in travel direction)
+            HStack(spacing: 3) {
+                Text(LocalizationHelper.text(en: "FRONT", tc: "車頭"))
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(.secondary)
+                    .padding(.trailing, 1)
+
+                ForEach(1...advice.totalCars, id: \.self) { carNum in
+                    let isRecommended = advice.recommendedCars.contains(carNum)
+                    let isFirstClass = (advice.firstClassCar == carNum)
+                    VStack(spacing: 1) {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                .fill(isRecommended ? lineColor : Color.secondary.opacity(0.18))
+                                .frame(height: compact ? 15 : 18)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                        .strokeBorder(
+                                            isFirstClass ? Color.yellow : (isRecommended ? Color.white.opacity(0.4) : Color.clear),
+                                            lineWidth: isFirstClass ? 1.2 : 0.6
+                                        )
+                                )
+                            Text("\(carNum)")
+                                .font(.system(size: compact ? 8.5 : 9.5, weight: .bold, design: .rounded))
+                                .foregroundStyle(isRecommended ? .white : .secondary)
+                        }
+                        if isFirstClass && !compact {
+                            Text(LocalizationHelper.text(en: "1st", tc: "頭等"))
+                                .font(.system(size: 7, weight: .semibold))
+                                .foregroundStyle(.orange)
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+            }
+
+            if !compact {
+                Text(advice.localizedReason)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(compact ? 7 : 9)
+        .background(lineColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(lineColor.opacity(0.28), lineWidth: 0.9)
+        )
+    }
+}
+
+/// Compact tappable pill displaying live Transport Department Special Traffic News alerts.
+struct TrafficAlertPillView: View {
+    @ObservedObject private var alertService = TrafficAlertService.shared
+    @State private var showSheet = false
+
+    var body: some View {
+        if !alertService.alerts.isEmpty {
+            let hasHigh = alertService.alerts.contains { $0.severity == .high }
+            Button {
+                showSheet = true
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.caption2.bold())
+                    Text("\(alertService.alerts.count)")
+                        .font(.caption2.monospacedDigit().bold())
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background((hasHigh ? Color.red : Color.orange).opacity(0.92), in: Capsule())
+                .foregroundStyle(.white)
+                .shadow(color: .black.opacity(0.14), radius: 5, y: 2)
+            }
+            .buttonStyle(.plain)
+            .popover(isPresented: $showSheet) {
+                NavigationStack {
+                    List(alertService.alerts) { alert in
+                        VStack(alignment: .leading, spacing: 5) {
+                            HStack(spacing: 6) {
+                                Text(alert.severity.label)
+                                    .font(.caption2.bold())
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(alert.severity.color.opacity(0.16), in: Capsule())
+                                    .foregroundStyle(alert.severity.color)
+                                Text(alert.localizedDetail.isEmpty ? alert.localizedHeading : alert.localizedDetail)
+                                    .font(.caption.bold())
+                                Spacer()
+                                if let dt = alert.announcementDate {
+                                    Text(dt.formatted(date: .omitted, time: .shortened))
+                                        .font(.caption2.monospacedDigit())
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            if !alert.localizedLocation.isEmpty {
+                                Text(alert.localizedLocation)
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                            }
+                            Text(alert.localizedContent)
+                                .font(.caption2)
+                                .foregroundStyle(.primary)
+                            if !alert.affectedMTRLines.isEmpty || !alert.affectedRoutes.isEmpty {
+                                Text(
+                                    (alert.affectedMTRLines + alert.affectedRoutes).joined(separator: " • ")
+                                )
+                                .font(.caption2.bold())
+                                .foregroundStyle(alert.severity.color)
+                            }
+                        }
+                        .padding(.vertical, 3)
+                    }
+                    .navigationTitle(LocalizationHelper.text(en: "Traffic News", tc: "特別交通消息"))
+                    #if os(iOS)
+                    .navigationBarTitleDisplayMode(.inline)
+                    #endif
+                }
+                .frame(minWidth: 320, idealWidth: 360, minHeight: 280, idealHeight: 420)
+            }
+        }
+    }
+}

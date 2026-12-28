@@ -13,6 +13,7 @@ struct ContentView: View {
     @ObservedObject private var networkMonitor = NetworkMonitor.shared
     @ObservedObject private var navigationManager = TripNavigationManager.shared
     @ObservedObject private var languageSettings = LanguageSettings.shared
+    @ObservedObject private var launchBridge = CommuteLaunchBridge.shared
 
     @State private var cameraPosition: MapCameraPosition = .region(BusMapViewModel.hongKongDefaultRegion)
     @State private var bestCenteredAccuracy: CLLocationAccuracy = .greatestFiniteMagnitude
@@ -42,6 +43,27 @@ struct ContentView: View {
             } else if let first = stops.first {
                 centerMap(on: first.coordinate, spanDelta: 0.04)
             }
+        }
+        .onChange(of: launchBridge.pendingAction) { _, action in
+            handleExternalAction(action)
+        }
+        .onOpenURL { url in
+            _ = launchBridge.handleDeepLink(url)
+        }
+    }
+
+    private func handleExternalAction(_ action: PendingLaunchAction?) {
+        guard let action else { return }
+        switch action {
+        case .openStop(let stopId):
+            if let stop = viewModel.resolveStop(byId: stopId) {
+                selectAndFocus(stop)
+                _ = launchBridge.consume()
+            }
+        case .commuteHome, .commuteWork:
+            #if os(iOS)
+            activeSheetMode = .trip
+            #endif
         }
     }
 
@@ -201,6 +223,7 @@ struct ContentView: View {
                 HStack(spacing: 8) {
                     floatingMapToolbar
                     Spacer(minLength: 4)
+                    TrafficAlertPillView()
                     HKWeatherPillView(userLocation: locationManager.userLocation, fullWidthBanner: false)
                 }
                 .padding(.horizontal, 12)
@@ -360,6 +383,7 @@ struct ContentView: View {
             currentLocation: locationManager.userLocation,
             alertStopsBeforeAlighting: alertStops
         )
+        Task { await TripPlannerService.shared.enrichRoadGeometry(for: itinerary) }
         let target = itinerary.legs.first?.boardingStop.coordinate ?? itinerary.originCoordinate
         centerMap(on: target, spanDelta: 0.015)
     }

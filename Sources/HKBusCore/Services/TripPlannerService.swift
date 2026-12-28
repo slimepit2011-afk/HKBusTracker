@@ -143,6 +143,7 @@ public final class TripPlannerService: NSObject, ObservableObject, MKLocalSearch
 
         let sheltered = preferSheltered
         let now = Date()
+        let activeAlerts = TrafficAlertService.shared.alerts
         let candidates = await Task.detached(priority: .userInitiated) {
             Self.runIntelligentRAPTOR(
                 origin: origin,
@@ -152,7 +153,8 @@ public final class TripPlannerService: NSObject, ObservableObject, MKLocalSearch
                 routesById: routesById,
                 routeStopsGraph: routeStopsGraph,
                 preferSheltered: sheltered,
-                referenceDate: now
+                referenceDate: now,
+                trafficAlerts: activeAlerts
             )
         }.value
 
@@ -188,6 +190,34 @@ public final class TripPlannerService: NSObject, ObservableObject, MKLocalSearch
         isPlanning = false
     }
 
+    /// Asynchronously snaps road-based legs (`KMB`, `Citybus`, `GMB`, `NLB`) in an itinerary to real streets.
+    public func enrichRoadGeometry(for itinerary: TripItinerary) async {
+        var updated = itinerary
+        var changed = false
+        for idx in 0..<updated.legs.count {
+            let leg = updated.legs[idx]
+            if !leg.busOperator.isRailOrWater && leg.roadPolyline.isEmpty && leg.stopCoordinates.count >= 2 {
+                let snapped = await RouteGeometryService.shared.snapRoadPolyline(
+                    routeKey: "LEG:\(leg.busOperator.rawValue):\(leg.routeCode):\(leg.boardingStop.stopId):\(leg.alightingStop.stopId)",
+                    stops: leg.stopCoordinates,
+                    busOperator: leg.busOperator
+                )
+                if snapped.count >= 2 {
+                    updated.legs[idx].roadPolyline = snapped
+                    changed = true
+                }
+            }
+        }
+        if changed {
+            if previewedItinerary?.id == itinerary.id {
+                previewedItinerary = updated
+            }
+            if let i = itineraries.firstIndex(where: { $0.id == itinerary.id }) {
+                itineraries[i] = updated
+            }
+        }
+    }
+
     // MARK: - Intelligent 4-Round RAPTOR Core ("Think Like a Local")
 
     private struct LabelState: Sendable {
@@ -209,7 +239,8 @@ public final class TripPlannerService: NSObject, ObservableObject, MKLocalSearch
         routesById: [String: BusRoute],
         routeStopsGraph: [String: [String]],
         preferSheltered: Bool,
-        referenceDate: Date = Date()
+        referenceDate: Date = Date(),
+        trafficAlerts: [TrafficAlert] = []
     ) -> [TripItinerary] {
         let directMeters = fastMeters(origin.latitude, origin.longitude, destination.latitude, destination.longitude)
         let directWalkMins = max(1, Int(ceil(directMeters / 75.0)))
@@ -532,12 +563,31 @@ public final class TripPlannerService: NSObject, ObservableObject, MKLocalSearch
                     let inVehicleWeight: Double = (op == .mtr || op == .lrt) ? (preferSheltered ? 0.88 : 0.96) : 1.08
                     let extraFareFriction: Double = round >= 2 && op != .mtr ? min(4.0, legFare * 0.25) : 0.0
 
+                    // Traffic disruption penalty from live TD Special Traffic News XML
+                    let matchingAlerts = TrafficAlertService.matchingAlerts(
+                        forLegRouteCode: routeCode,
+                        busOperator: op,
+                        stopNames: [boardInfo.boardingStop.nameEN, boardInfo.boardingStop.nameTC, alightStop.nameEN, alightStop.nameTC],
+                        in: trafficAlerts
+                    )
+                    var alertPenaltyMins = 0.0
+                    for alert in matchingAlerts {
+                        if op == .mtr && alert.severity == .high {
+                            alertPenaltyMins = max(alertPenaltyMins, 25.0)
+                        } else if alert.severity == .high {
+                            alertPenaltyMins = max(alertPenaltyMins, 15.0)
+                        } else if alert.severity == .medium {
+                            alertPenaltyMins = max(alertPenaltyMins, 8.0)
+                        }
+                    }
+
                     let nextActualMins = boardInfo.state.actualMinutes + waitMins + rideMins
                     let nextGeneralizedCost = boardInfo.state.generalizedCost
                         + Double(waitMins)
                         + transferFriction
                         + Double(rideMins) * inVehicleWeight
                         + extraFareFriction
+                        + alertPenaltyMins
 
                     let legStops = stopSequence[boardInfo.boardingIdx...alightIdx].compactMap { stopByMemberId[$0] }
                     let leg = TripLeg(
@@ -582,13 +632,34 @@ public final class TripPlannerService: NSObject, ObservableObject, MKLocalSearch
                                 if preferSheltered {
                                     badges.append(LocalizationHelper.text(en: "Rain-Smart", tc: "避雨優先"))
                                 }
+                                var warningNote: String? = nil
+                                var routeAlerts: [TrafficAlert] = []
+                                if !trafficAlerts.isEmpty {
+                                    var seenAlertIds = Set<String>()
+                                    for l in newState.legs {
+                                        let hits = TrafficAlertService.matchingAlerts(
+                                            forLegRouteCode: l.routeCode,
+                                            busOperator: l.busOperator,
+                                            stopNames: [l.boardingStop.nameEN, l.boardingStop.nameTC, l.alightingStop.nameEN, l.alightingStop.nameTC],
+                                            in: trafficAlerts
+                                        )
+                                        for h in hits where seenAlertIds.insert(h.id).inserted {
+                                            routeAlerts.append(h)
+                                        }
+                                    }
+                                    if let top = routeAlerts.first {
+                                        warningNote = "⚠️ \(top.localizedDetail) — \(top.localizedLocation)"
+                                    }
+                                }
+
+                                let enrichedLegs = enrichMTRExitsAndCarriages(legs: newState.legs, destinationCoordinate: destination)
                                 completedItineraries.append(
                                     TripItinerary(
-                                        id: newState.legs.map(\.id).joined(separator: "|"),
+                                        id: enrichedLegs.map(\.id).joined(separator: "|"),
                                         originCoordinate: origin,
                                         destinationCoordinate: destination,
                                         destinationName: destinationName,
-                                        legs: newState.legs,
+                                        legs: enrichedLegs,
                                         initialWalkMeters: newState.initialWalkMeters,
                                         initialWalkMinutes: max(1, Int(ceil(newState.initialWalkMeters / 75.0))),
                                         transferWalkMeters: newState.transferWalks,
@@ -597,8 +668,9 @@ public final class TripPlannerService: NSObject, ObservableObject, MKLocalSearch
                                         totalMinutes: totalActual,
                                         totalEstimatedFareHKD: totalFare,
                                         verificationBadges: badges,
-                                        warningNote: nil,
-                                        isLiveVerified: false
+                                        warningNote: warningNote,
+                                        isLiveVerified: false,
+                                        trafficAlerts: routeAlerts
                                     )
                                 )
                             }
@@ -678,10 +750,16 @@ public final class TripPlannerService: NSObject, ObservableObject, MKLocalSearch
         case .lrt:
             dwellPerStop = 0.60
             speedMetersPerMin = 460.0  // ~27.6 km/h
+        case .tram:
+            dwellPerStop = 0.55
+            speedMetersPerMin = 240.0  // ~14.4 km/h streetcar
+        case .ferry:
+            dwellPerStop = 0.0
+            speedMetersPerMin = 390.0  // ~12.6 knots
         case .gmb:
             dwellPerStop = 0.42
             speedMetersPerMin = avgHop > 800 ? 600.0 : 430.0
-        case .kmb, .citybus:
+        case .kmb, .citybus, .nlb:
             if isExpressBus || avgHop > 850.0 {
                 dwellPerStop = 0.50
                 speedMetersPerMin = 670.0 // ~40 km/h highway / tunnel corridor
@@ -754,7 +832,7 @@ public final class TripPlannerService: NSObject, ObservableObject, MKLocalSearch
         routeMeta: BusRoute?,
         at date: Date
     ) -> Bool {
-        if busOperator == .mtr || busOperator == .lrt { return false }
+        if busOperator == .mtr || busOperator == .lrt || busOperator == .tram || busOperator == .ferry { return false }
 
         let upper = routeCode.uppercased()
         if busOperator == .kmb || busOperator == .citybus {
@@ -1056,9 +1134,13 @@ public final class TripPlannerService: NSObject, ObservableObject, MKLocalSearch
         case .lrt:
             let zones = min(4, max(1, Int(ceil(Double(hops) / 4.0))))
             return [5.2, 5.2, 6.2, 7.0, 7.9][zones]
+        case .tram:
+            return TramDirectory.adultFareHKD
+        case .ferry:
+            return (min(30.0, max(5.0, 5.0 + distKm * 1.1)) * 10).rounded() / 10.0
         case .gmb:
             return (min(14.5, max(4.5, 4.5 + distKm * 0.8)) * 10).rounded() / 10.0
-        case .kmb, .citybus:
+        case .kmb, .citybus, .nlb:
             return (min(24.0, max(5.2, 5.2 + distKm * 0.75)) * 10).rounded() / 10.0
         }
     }
@@ -1093,7 +1175,30 @@ public final class TripPlannerService: NSObject, ObservableObject, MKLocalSearch
         if routeId.hasPrefix("LRT:") { return .lrt }
         if routeId.hasPrefix("CTB:") { return .citybus }
         if routeId.hasPrefix("GMB:") { return .gmb }
+        if routeId.hasPrefix("NLB:") { return .nlb }
+        if routeId.hasPrefix("TRAM:") { return .tram }
+        if routeId.hasPrefix("FERRY:") { return .ferry }
         return .kmb
+    }
+
+    /// Populates direction-aware MTR best-carriage (`最佳車廂`) & nearest-exit (`出口`) guidance on every MTR leg.
+    nonisolated static func enrichMTRExitsAndCarriages(legs: [TripLeg], destinationCoordinate: CLLocationCoordinate2D) -> [TripLeg] {
+        var result = legs
+        for idx in 0..<result.count {
+            guard result[idx].busOperator == .mtr else { continue }
+            let nextLeg = (idx + 1 < result.count) ? result[idx + 1] : nil
+            if let advice = MTRExitAndCarriageDirectory.recommend(
+                lineCode: result[idx].routeCode,
+                boardingStationCode: result[idx].boardingStop.stopId,
+                alightingStationCode: result[idx].alightingStop.stopId,
+                nextLeg: nextLeg,
+                destinationCoordinate: destinationCoordinate
+            ) {
+                result[idx].mtrCarriageAdvice = advice
+                result[idx].mtrRecommendedExit = advice.exitInfo
+            }
+        }
+        return result
     }
 
     private nonisolated static func routeCodeKey(routeId: String, routesById: [String: BusRoute]) -> String {

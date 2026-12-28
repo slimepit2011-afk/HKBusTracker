@@ -312,3 +312,132 @@ public struct LRTTrainDTO: Codable, Sendable {
         return nil
     }
 }
+
+// MARK: - New Lantao Bus (NLB / 新大嶼山巴士) DTOs
+
+public struct NLBRouteListResponse: Codable, Sendable {
+    public let routes: [NLBRouteDTO]?
+}
+
+public struct NLBRouteDTO: Codable, Sendable {
+    public let routeId: Int
+    public let routeNo: String
+    public let routeName_c: String?
+    public let routeName_e: String?
+    public let overnightRoute: Int?
+    public let specialRoute: Int?
+
+    public func toBusRoute() -> BusRoute {
+        let enParts = (routeName_e ?? "").split(separator: ">").map { $0.trimmingCharacters(in: .whitespaces) }
+        let tcParts = (routeName_c ?? "").split(separator: ">").map { $0.trimmingCharacters(in: .whitespaces) }
+        return BusRoute(
+            id: "NLB:\(routeId)",
+            busOperator: .nlb,
+            routeCode: routeNo,
+            direction: String(routeId),
+            serviceType: "1",
+            originEN: enParts.first ?? "",
+            originTC: tcParts.first ?? "",
+            destEN: enParts.count > 1 ? enParts[1] : (enParts.first ?? ""),
+            destTC: tcParts.count > 1 ? tcParts[1] : (tcParts.first ?? "")
+        )
+    }
+}
+
+public struct NLBStopListResponse: Codable, Sendable {
+    public let stops: [NLBStopDTO]?
+}
+
+public struct NLBStopDTO: Codable, Sendable {
+    public let stopId: Int
+    public let stopName_c: String?
+    public let stopName_e: String?
+    public let latitude: String?
+    public let longitude: String?
+    public let fare: String?
+    public let fareHoliday: String?
+
+    public func toBusStop() -> BusStop? {
+        guard let latStr = latitude, let lonStr = longitude,
+              let lat = Double(latStr), let lon = Double(lonStr),
+              (-90...90).contains(lat), (-180...180).contains(lon) else {
+            return nil
+        }
+        return BusStop(
+            stopId: String(stopId),
+            busOperator: .nlb,
+            nameEN: stopName_e ?? "NLB Stop \(stopId)",
+            nameTC: stopName_c ?? stopName_e ?? "大嶼山巴士站 \(stopId)",
+            latitude: lat,
+            longitude: lon
+        )
+    }
+}
+
+public struct NLBETAResponse: Codable, Sendable {
+    public let estimatedArrivals: [NLBETADTO]?
+}
+
+public struct NLBETADTO: Codable, Sendable {
+    public let estimatedArrivalTime: String?
+    public let routeVariantName: String?
+    public let departed: Int?
+    public let noGPS: Int?
+    public let wheelChair: Int?
+
+    public func toBusETA(routeNo: String, routeId: String, stopId: String, destEN: String, destTC: String, sequence: Int) -> BusETA? {
+        guard let rawTime = estimatedArrivalTime, !rawTime.isEmpty else { return nil }
+        let parsedDate = ETADateParser.parseMTR(rawTime)
+        let isScheduled = (noGPS == 1)
+        let rmkEN = [isScheduled ? "Scheduled" : "Live GPS", routeVariantName].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " • ")
+        let rmkTC = [isScheduled ? "原定班次" : "實時 GPS", routeVariantName].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " • ")
+        return BusETA(
+            id: "NLB:\(stopId):\(routeId):\(sequence):\(rawTime)",
+            busOperator: .nlb,
+            route: routeNo,
+            direction: routeId,
+            destinationEN: destEN,
+            destinationTC: destTC,
+            etaDate: parsedDate,
+            remarksEN: rmkEN,
+            remarksTC: rmkTC,
+            etaSequence: sequence
+        )
+    }
+}
+
+// MARK: - HKKF (Hong Kong & Kowloon Ferry / 港九小輪) Live ETA DTOs
+
+public struct HKKFETAResponse: Codable, Sendable {
+    public let type: String?
+    public let version: String?
+    public let data: [HKKFETADTO]?
+}
+
+public struct HKKFETADTO: Codable, Sendable {
+    public let route_id: Int?
+    public let direction: String?
+    public let date: String?
+    public let session_time: String?
+    public let ETA: String?
+
+    public func toBusETA(routeCode: String, pierId: String, destEN: String, destTC: String, sequence: Int) -> BusETA? {
+        guard let etaStr = ETA, let etaDate = ETADateParser.parse(etaStr) else { return nil }
+        let dirCode = (direction == "inbound") ? "I" : "O"
+        let schedNote = session_time.map { String($0.prefix(5)) }
+        let rmkEN = schedNote.map { "HKKF • Sailing \($0)" } ?? "HKKF Live"
+        let rmkTC = schedNote.map { "港九小輪 • 開出 \($0)" } ?? "港九小輪 實時"
+        return BusETA(
+            id: "FERRY:\(pierId):\(routeCode):\(dirCode):\(sequence):\(etaStr)",
+            busOperator: .ferry,
+            route: routeCode,
+            direction: dirCode,
+            destinationEN: destEN,
+            destinationTC: destTC,
+            etaDate: etaDate,
+            remarksEN: rmkEN,
+            remarksTC: rmkTC,
+            etaSequence: sequence
+        )
+    }
+}

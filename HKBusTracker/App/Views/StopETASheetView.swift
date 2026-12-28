@@ -132,11 +132,11 @@ struct StopETASheetView: View {
                 .disabled(viewModel.isLoadingETAs)
             }
 
-            if stop.busOperator != .mtr && stop.busOperator != .lrt {
+            if !stop.busOperator.isRailOrWater {
                 Text(
                     LocalizationHelper.text(
-                        en: "Showing -30s early safety buffer • Tap route for subsequent departures",
-                        tc: "已提早 30 秒顯示預計到達時間 • 點擊路線查看後續班次"
+                        en: "Showing -30s early safety buffer • Joint KMB+CTB routes merged",
+                        tc: "已提早 30 秒顯示 • 九巴/城巴聯營路線已合併顯示"
                     )
                 )
                 .font(.caption2)
@@ -240,38 +240,12 @@ struct StopETASheetView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 9) {
                         let pool = filteredETAs
-                        if stop.isCombinedBusStop {
-                            ForEach(stop.operators, id: \.self) { op in
-                                let opGroups = groupedETAs(for: pool.filter { $0.busOperator == op })
-                                HStack(spacing: 6) {
-                                    OperatorBadgePill(busOperator: op, compact: true)
-                                    Text("\(opGroups.count) \(LocalizationHelper.text(en: "routes", tc: "條路線"))")
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
-                                }
-                                .padding(.top, 4)
-
-                                if opGroups.isEmpty {
-                                    Text(
-                                        LocalizationHelper.text(
-                                            en: "No matching routes",
-                                            tc: "沒有符合條件的路線"
-                                        )
-                                    )
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .padding(.vertical, 4)
-                                } else {
-                                    ForEach(opGroups) { group in
-                                        groupRow(group, referenceDate: context.date)
-                                    }
-                                }
-                            }
-                        } else {
-                            let groups = groupedETAs(for: pool)
-                            ForEach(groups) { group in
-                                groupRow(group, referenceDate: context.date)
-                            }
+                        let groups = BusETAMerger.mergeGroups(
+                            from: pool,
+                            pinnedRouteKeys: favoritesService.pinnedRouteKeys
+                        )
+                        ForEach(groups) { group in
+                            groupRow(group, referenceDate: context.date)
                         }
                     }
                     .padding(.horizontal, 12)
@@ -281,12 +255,14 @@ struct StopETASheetView: View {
         }
     }
 
-    private func groupRow(_ group: ETARouteGroup, referenceDate: Date) -> some View {
+    private func groupRow(_ group: MergedETAGroup, referenceDate: Date) -> some View {
         let matchedRoute = viewModel.routeMetadata(for: group.firstETA)
+        let alerts = TrafficAlertService.shared.alertsAffecting(routeCode: group.route, busOperator: group.primaryOperator)
         return GroupedETARowView(
             group: group,
             stop: stop,
             matchedRoute: matchedRoute,
+            trafficAlerts: alerts,
             referenceDate: referenceDate,
             isExpanded: expandedGroupIDs.contains(group.id),
             favoritesService: favoritesService,
@@ -310,49 +286,13 @@ struct StopETASheetView: View {
             }
         )
     }
-
-    private func groupedETAs(for items: [BusETA]) -> [ETARouteGroup] {
-        var order: [String] = []
-        var buckets: [String: [BusETA]] = [:]
-
-        for eta in items {
-            let key = "\(eta.busOperator.rawValue):\(eta.route):\(eta.direction):\(eta.localizedDestination)"
-            if buckets[key] == nil {
-                order.append(key)
-                buckets[key] = [eta]
-            } else {
-                buckets[key]?.append(eta)
-            }
-        }
-
-        let groups = order.compactMap { key -> ETARouteGroup? in
-            guard let list = buckets[key], let first = list.first else { return nil }
-            return ETARouteGroup(
-                id: key,
-                firstETA: first,
-                subsequentETAs: Array(list.dropFirst())
-            )
-        }
-
-        return groups.sorted { lhs, rhs in
-            let lPinned = favoritesService.isRoutePinned(lhs.firstETA)
-            let rPinned = favoritesService.isRoutePinned(rhs.firstETA)
-            if lPinned != rPinned { return lPinned }
-            return false
-        }
-    }
-}
-
-private struct ETARouteGroup: Identifiable {
-    let id: String
-    let firstETA: BusETA
-    let subsequentETAs: [BusETA]
 }
 
 private struct GroupedETARowView: View {
-    let group: ETARouteGroup
+    let group: MergedETAGroup
     let stop: BusStop
     let matchedRoute: BusRoute?
+    let trafficAlerts: [TrafficAlert]
     let referenceDate: Date
     let isExpanded: Bool
     @ObservedObject var favoritesService: FavoritesService
@@ -374,24 +314,48 @@ private struct GroupedETARowView: View {
                     }
                 } label: {
                     HStack(spacing: 10) {
-                        RouteCodePlate(
-                            busOperator: group.firstETA.busOperator,
-                            routeCode: group.firstETA.route,
-                            large: true
-                        )
+                        if group.isJointOperated {
+                            JointRouteCodePlate(routeCode: group.route, large: true)
+                        } else {
+                            RouteCodePlate(
+                                busOperator: group.firstETA.busOperator,
+                                routeCode: group.firstETA.route,
+                                large: true
+                            )
+                        }
 
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(
-                                LocalizationHelper.text(
-                                    en: "To \(group.firstETA.localizedDestination)",
-                                    tc: "往 \(group.firstETA.localizedDestination)"
+                            HStack(spacing: 5) {
+                                Text(
+                                    LocalizationHelper.text(
+                                        en: "To \(group.localizedDestination)",
+                                        tc: "往 \(group.localizedDestination)"
+                                    )
                                 )
-                            )
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+
+                                if group.isJointOperated {
+                                    Text(LocalizationHelper.text(en: "Joint", tc: "聯營"))
+                                        .font(.system(size: 9.5, weight: .bold))
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 1.5)
+                                        .background(Color.purple.opacity(0.16), in: Capsule())
+                                        .foregroundStyle(.purple)
+                                }
+
+                                if !trafficAlerts.isEmpty {
+                                    Image(systemName: "exclamationmark.triangle.fill")
+                                        .font(.caption2)
+                                        .foregroundStyle(.orange)
+                                }
+                            }
 
                             HStack(spacing: 5) {
+                                if group.isJointOperated {
+                                    OperatorBadgePill(busOperator: group.firstETA.busOperator, compact: true)
+                                }
                                 if let fare = matchedRoute?.formattedFare {
                                     FareBadgePill(text: fare)
                                 }
@@ -472,7 +436,11 @@ private struct GroupedETARowView: View {
                         if tracking {
                             liveActivityManager.stopTracking()
                         } else {
-                            liveActivityManager.startTracking(eta: group.firstETA, stop: stop)
+                            liveActivityManager.startTracking(
+                                eta: group.firstETA,
+                                stop: stop,
+                                allGroupETAs: group.departures
+                            )
                         }
                     } label: {
                         Image(systemName: tracking ? "timer.circle.fill" : "timer")
@@ -496,11 +464,15 @@ private struct GroupedETARowView: View {
                     .padding(.vertical, 2)
                 VStack(spacing: 6) {
                     ForEach(group.subsequentETAs) { nextETA in
-                        HStack(spacing: 10) {
-                            Text(LocalizationHelper.text(en: "Next", tc: "下班"))
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(.secondary)
-                                .frame(minWidth: 52)
+                        HStack(spacing: 8) {
+                            if group.isJointOperated {
+                                OperatorBadgePill(busOperator: nextETA.busOperator, compact: true)
+                            } else {
+                                Text(LocalizationHelper.text(en: "Next", tc: "下班"))
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                    .frame(minWidth: 52)
+                            }
 
                             if !nextETA.localizedRemarks.isEmpty {
                                 Text(nextETA.localizedRemarks)

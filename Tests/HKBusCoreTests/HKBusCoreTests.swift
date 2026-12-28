@@ -266,6 +266,10 @@ final class HKBusCoreTests: XCTestCase {
         for r in kaiTakToCentral {
             print("  \(r.totalMinutes)m | $\(r.totalEstimatedFareHKD) | walk \(Int(r.totalWalkMeters))m | \(r.summaryChain)")
         }
+        if let mtrTrip = kaiTakToCentral.first(where: { $0.legs.contains(where: { $0.busOperator == .mtr }) }),
+           let mtrLeg = mtrTrip.legs.first(where: { $0.busOperator == .mtr }) {
+            XCTAssertNotNil(mtrLeg.mtrCarriageAdvice, "MTR legs returned by RAPTOR must include carriage advice")
+        }
 
         // 3. Tuen Mun Ferry Pier -> Yuen Long (Light Rail / West Rail corridor)
         let tmToYL = TripPlannerService.runIntelligentRAPTOR(
@@ -283,5 +287,220 @@ final class HKBusCoreTests: XCTestCase {
         for r in tmToYL {
             print("  \(r.totalMinutes)m | $\(r.totalEstimatedFareHKD) | walk \(Int(r.totalWalkMeters))m | \(r.summaryChain)")
         }
+    }
+
+    // MARK: - V3 Tests
+
+    func testNLBAndHKKFETADecoding() throws {
+        let nlbJSON = """
+        {
+          "estimatedArrivals": [
+            {
+              "estimatedArrivalTime": "2026-12-28 18:00:00",
+              "routeVariantName": "Via: Mui Wo Old Town",
+              "departed": 0,
+              "noGPS": 0,
+              "wheelChair": 0
+            }
+          ]
+        }
+        """
+        let nlbRes = try JSONDecoder().decode(NLBETAResponse.self, from: Data(nlbJSON.utf8))
+        let nlbDTO = try XCTUnwrap(nlbRes.estimatedArrivals?.first)
+        let nlbETA = try XCTUnwrap(nlbDTO.toBusETA(routeNo: "1", routeId: "1", stopId: "1", destEN: "Tai O", destTC: "大澳", sequence: 1))
+        XCTAssertEqual(nlbETA.busOperator, .nlb)
+        XCTAssertEqual(nlbETA.route, "1")
+        XCTAssertNotNil(nlbETA.etaDate)
+        XCTAssertTrue(nlbETA.remarksEN.contains("Live GPS"))
+
+        let hkkfJSON = """
+        {
+          "type": "ETA",
+          "version": "1.2",
+          "data": [
+            {
+              "route_id": 2,
+              "direction": "outbound",
+              "date": "2026-12-28",
+              "session_time": "17:40:00",
+              "ETA": "2026-12-28T18:04:00+08:00"
+            }
+          ]
+        }
+        """
+        let hkkfRes = try JSONDecoder().decode(HKKFETAResponse.self, from: Data(hkkfJSON.utf8))
+        let hkkfDTO = try XCTUnwrap(hkkfRes.data?.first)
+        let hkkfETA = try XCTUnwrap(hkkfDTO.toBusETA(routeCode: "HKKF2", pierId: "HKKF_CEN4", destEN: "Yung Shue Wan", destTC: "榕樹灣", sequence: 1))
+        XCTAssertEqual(hkkfETA.busOperator, .ferry)
+        XCTAssertEqual(hkkfETA.route, "HKKF2")
+        XCTAssertNotNil(hkkfETA.etaDate)
+        XCTAssertTrue(hkkfETA.remarksEN.contains("17:40"))
+    }
+
+    func testTramAndFerryDirectoriesAndScheduledETAs() throws {
+        XCTAssertGreaterThanOrEqual(TramDirectory.stops.count, 30)
+        XCTAssertEqual(TramDirectory.routes.count, 3)
+        XCTAssertGreaterThanOrEqual(FerryDirectory.piers.count, 10)
+        XCTAssertFalse(FerryDirectory.hkkfQueries(forPierId: "HKKF_CEN4").isEmpty)
+
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "Asia/Hong_Kong")!
+        let noon = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 12, day: 28, hour: 12, minute: 0)))
+
+        let tramETAs = TramDirectory.scheduledETAs(forStopId: "PFS", referenceDate: noon)
+        XCTAssertFalse(tramETAs.isEmpty)
+        XCTAssertTrue(tramETAs.allSatisfy { $0.busOperator == .tram && $0.etaDate != nil })
+
+        let starFerryETAs = FerryDirectory.scheduledETAs(forPierId: "SF_CEN", referenceDate: noon)
+        XCTAssertFalse(starFerryETAs.isEmpty)
+        XCTAssertTrue(starFerryETAs.allSatisfy { $0.busOperator == .ferry && $0.route == "SF1" })
+    }
+
+    func testJointOperatedRouteMerging() throws {
+        let base = Date()
+        let etas = [
+            BusETA(id: "k1", busOperator: .kmb, route: "101", direction: "O", destinationEN: "KENNEDY TOWN", destinationTC: "堅尼地城", etaDate: base.addingTimeInterval(180), remarksEN: "", remarksTC: "", etaSequence: 1),
+            BusETA(id: "c1", busOperator: .citybus, route: "101", direction: "outbound", destinationEN: "Kennedy Town", destinationTC: "堅尼地城", etaDate: base.addingTimeInterval(420), remarksEN: "", remarksTC: "", etaSequence: 1),
+            BusETA(id: "k2", busOperator: .kmb, route: "101", direction: "O", destinationEN: "KENNEDY TOWN", destinationTC: "堅尼地城", etaDate: base.addingTimeInterval(840), remarksEN: "", remarksTC: "", etaSequence: 2),
+            BusETA(id: "g1", busOperator: .gmb, route: "46", direction: "1", destinationEN: "Lai Yiu", destinationTC: "麗瑤", etaDate: base.addingTimeInterval(300), remarksEN: "", remarksTC: "", etaSequence: 1)
+        ]
+
+        let merged = BusETAMerger.mergeGroups(from: etas)
+        XCTAssertEqual(merged.count, 2, "KMB 101 and CTB 101 must merge into ONE group")
+
+        let joint101 = try XCTUnwrap(merged.first(where: { $0.route == "101" }))
+        XCTAssertTrue(joint101.isJointOperated)
+        XCTAssertEqual(joint101.operators, [.kmb, .citybus])
+        XCTAssertEqual(joint101.departures.map(\.busOperator), [.kmb, .citybus, .kmb])
+    }
+
+    func testTrafficAlertXMLParsingAndExtraction() throws {
+        let xml = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <list>
+          <message>
+            <INCIDENT_NUMBER>IN-26-09999</INCIDENT_NUMBER>
+            <INCIDENT_HEADING_EN>Rail Disruption</INCIDENT_HEADING_EN>
+            <INCIDENT_HEADING_CN>鐵路事故</INCIDENT_HEADING_CN>
+            <INCIDENT_DETAIL_EN>Service Delay</INCIDENT_DETAIL_EN>
+            <INCIDENT_DETAIL_CN>服務延誤</INCIDENT_DETAIL_CN>
+            <LOCATION_EN>Cross Harbour Tunnel</LOCATION_EN>
+            <LOCATION_CN>紅磡海底隧道</LOCATION_CN>
+            <ANNOUNCEMENT_DATE>2026-12-28T17:44:00</ANNOUNCEMENT_DATE>
+            <INCIDENT_STATUS_EN>NEW</INCIDENT_STATUS_EN>
+            <ID>999001</ID>
+            <CONTENT_EN>Due to signal fault on Tsuen Wan Line, trains are delayed. Bus route 101 is diverted.</CONTENT_EN>
+            <CONTENT_CN>因荃灣線信號故障，列車服務延誤。巴士路線101改道。</CONTENT_CN>
+          </message>
+        </list>
+        """
+        let alerts = TrafficAlertXMLParser.parse(data: Data(xml.utf8))
+        XCTAssertEqual(alerts.count, 1)
+        let alert = try XCTUnwrap(alerts.first)
+        XCTAssertEqual(alert.severity, .high)
+        XCTAssertTrue(alert.affectedMTRLines.contains("TWL"))
+        XCTAssertTrue(alert.affectedRoutes.contains("101"))
+        XCTAssertTrue(alert.affectedCorridors.contains("CHT"))
+
+        let hits = TrafficAlertService.alertsAffecting(routeCode: "TWL", busOperator: .mtr, in: alerts)
+        XCTAssertEqual(hits.count, 1)
+    }
+
+    func testMTRExitGuideAndBestCarriageRecommendation() throws {
+        // 1. Direction-aware UP vs DOWN flipping: same physical platformPosition (0.2) flips from front cars to rear cars!
+        let upCars = MTRExitAndCarriageDirectory.carsFor(platformPosition: 0.2, totalCars: 8, isMovingUp: true)
+        let downCars = MTRExitAndCarriageDirectory.carsFor(platformPosition: 0.2, totalCars: 8, isMovingUp: false)
+        XCTAssertLessThan(upCars.first!, downCars.first!, "Direction reversal must mirror recommended car index from front")
+
+        // 2. East Rail Line must expose 9 cars + First Class car 4
+        let ealAdvice = try XCTUnwrap(
+            MTRExitAndCarriageDirectory.recommend(
+                lineCode: "EAL",
+                boardingStationCode: "SHT",
+                alightingStationCode: "KOT",
+                nextLeg: TripLeg(
+                    id: "next-ktl",
+                    busOperator: .mtr,
+                    routeCode: "KTL",
+                    displayRouteName: "Kwun Tong Line",
+                    boardingStop: BusStop(stopId: "KOT", busOperator: .mtr, nameEN: "Kowloon Tong", nameTC: "九龍塘", latitude: 22.3369, longitude: 114.1761),
+                    alightingStop: BusStop(stopId: "MOK", busOperator: .mtr, nameEN: "Mong Kok", nameTC: "旺角", latitude: 22.3193, longitude: 114.1694),
+                    stopCount: 3,
+                    estimatedRideMinutes: 6
+                )
+            )
+        )
+        XCTAssertEqual(ealAdvice.totalCars, 9)
+        XCTAssertEqual(ealAdvice.firstClassCar, 4)
+        XCTAssertTrue(ealAdvice.reasonEN.contains("Kwun Tong Line"))
+
+        // 3. Nearest exit guide for Central -> Exchange Square / Piers (Exit A)
+        let exitAdvice = try XCTUnwrap(
+            MTRExitAndCarriageDirectory.recommend(
+                lineCode: "TWL",
+                boardingStationCode: "TST",
+                alightingStationCode: "CEN",
+                destinationCoordinate: CLLocationCoordinate2D(latitude: 22.2832, longitude: 114.1577)
+            )
+        )
+        XCTAssertEqual(exitAdvice.exitInfo?.exitCode, "A")
+        XCTAssertFalse(exitAdvice.shortCarLabel.isEmpty)
+    }
+
+    func testViewportStopClustering() throws {
+        let stops = [
+            BusStop(stopId: "1", busOperator: .kmb, nameEN: "A", nameTC: "甲", latitude: 22.3190, longitude: 114.1690),
+            BusStop(stopId: "2", busOperator: .kmb, nameEN: "B", nameTC: "乙", latitude: 22.3192, longitude: 114.1692),
+            BusStop(stopId: "3", busOperator: .mtr, nameEN: "C", nameTC: "丙", latitude: 22.3191, longitude: 114.1691),
+            BusStop(stopId: "4", busOperator: .ferry, nameEN: "Far Pier", nameTC: "遠碼頭", latitude: 22.2870, longitude: 114.1610)
+        ]
+        let region = MKCoordinateRegion(
+            center: CLLocationCoordinate2D(latitude: 22.30, longitude: 114.17),
+            span: MKCoordinateSpan(latitudeDelta: 0.08, longitudeDelta: 0.08)
+        )
+        let result = MapStopCluster.cluster(stops: stops, region: region, gridDivisions: 10.0)
+        XCTAssertEqual(result.clusters.count, 1)
+        XCTAssertEqual(result.clusters.first?.count, 3)
+        XCTAssertEqual(result.clusters.first?.dominantOperator, .mtr)
+        XCTAssertEqual(result.singles.count, 1)
+    }
+
+    func testSharedWidgetStoreRoundTrip() throws {
+        let suiteName = "HKBusWidgetTest-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = SharedWidgetStore(defaults: defaults)
+        let fav = BusStop(stopId: "MOK", busOperator: .mtr, nameEN: "Mong Kok", nameTC: "旺角", latitude: 22.3193, longitude: 114.1694)
+        let snap = WidgetSnapshot(
+            favoriteStops: [fav],
+            pinnedETAs: [
+                WidgetPinnedETA(
+                    id: "p1",
+                    busOperator: .kmb,
+                    route: "101",
+                    destinationEN: "Kennedy Town",
+                    destinationTC: "堅尼地城",
+                    etaDate: Date().addingTimeInterval(300),
+                    secondaryETADates: [Date().addingTimeInterval(900)],
+                    stopId: "MOK",
+                    stopNameEN: "Mong Kok",
+                    stopNameTC: "旺角"
+                )
+            ],
+            homeName: "Kai Tak",
+            workName: "La Salle",
+            activeAlertCount: 2
+        )
+        store.saveSnapshot(snap, reloadWidgets: false)
+        let loaded = store.loadSnapshot()
+        XCTAssertEqual(loaded.favoriteStops.first?.stopId, "MOK")
+        XCTAssertEqual(loaded.pinnedETAs.first?.route, "101")
+        XCTAssertEqual(loaded.homeName, "Kai Tak")
+        XCTAssertEqual(loaded.activeAlertCount, 2)
+
+        let ctx = WidgetTrackedActivityContext(stopId: "MOK", operatorRaw: "KMB", route: "101", direction: "O", stopName: "Mong Kok", destination: "Central")
+        store.saveTrackedActivityContext(ctx)
+        XCTAssertEqual(store.loadTrackedActivityContext()?.route, "101")
     }
 }

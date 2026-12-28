@@ -46,7 +46,7 @@ public actor StopCacheService {
         case .kmb: seedName = "stops_kmb"
         case .citybus: seedName = "stops_ctb"
         case .gmb: seedName = "stops_gmb"
-        case .mtr, .lrt: seedName = nil
+        case .nlb, .mtr, .lrt, .tram, .ferry: seedName = nil
         }
 
         if let seedName,
@@ -126,6 +126,39 @@ public actor StopCacheService {
             try FileManager.default.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
             let data = try JSONEncoder().encode(meta)
             try data.write(to: cacheDirectory.appendingPathComponent("gmb_route_meta.json"), options: .atomic)
+        } catch {}
+    }
+
+    public struct NLBMetadataBundle: Codable, Sendable {
+        public let cachedAt: Date
+        public let routes: [BusRoute]
+        public let routeStopsGraph: [String: [String]]
+        public let stopRouteIds: [String: [String]]
+
+        public init(cachedAt: Date = Date(), routes: [BusRoute], routeStopsGraph: [String: [String]], stopRouteIds: [String: [String]]) {
+            self.cachedAt = cachedAt
+            self.routes = routes
+            self.routeStopsGraph = routeStopsGraph
+            self.stopRouteIds = stopRouteIds
+        }
+    }
+
+    public func loadNLBMetadata() -> (bundle: NLBMetadataBundle, isFresh: Bool)? {
+        let url = cacheDirectory.appendingPathComponent("nlb_meta.json")
+        guard let data = try? Data(contentsOf: url),
+              let decoded = try? JSONDecoder().decode(NLBMetadataBundle.self, from: data),
+              !decoded.routes.isEmpty else {
+            return nil
+        }
+        return (decoded, Date().timeIntervalSince(decoded.cachedAt) < ttl)
+    }
+
+    public func saveNLBMetadata(_ bundle: NLBMetadataBundle) {
+        guard !bundle.routes.isEmpty else { return }
+        do {
+            try FileManager.default.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
+            let data = try JSONEncoder().encode(bundle)
+            try data.write(to: cacheDirectory.appendingPathComponent("nlb_meta.json"), options: .atomic)
         } catch {}
     }
 

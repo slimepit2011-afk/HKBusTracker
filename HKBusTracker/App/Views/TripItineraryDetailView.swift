@@ -223,6 +223,16 @@ struct TripItineraryDetailView: View {
                     .foregroundStyle(.orange)
             }
 
+            if !itinerary.trafficAlerts.isEmpty {
+                VStack(alignment: .leading, spacing: 3) {
+                    ForEach(itinerary.trafficAlerts.prefix(2)) { alert in
+                        Text("TD: \(alert.localizedDetail) • \(alert.localizedLocation)")
+                            .font(.caption2)
+                            .foregroundStyle(alert.severity.color)
+                    }
+                }
+            }
+
             if !itinerary.verificationBadges.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
@@ -321,6 +331,10 @@ struct TripItineraryDetailView: View {
                         .underline()
                 }
                 .buttonStyle(.plain)
+            }
+
+            if let advice = leg.mtrCarriageAdvice, leg.busOperator == .mtr {
+                MTRCarriageAdviceCard(advice: advice, lineCode: leg.routeCode)
             }
 
             if !leg.alternativeRoutes.isEmpty {

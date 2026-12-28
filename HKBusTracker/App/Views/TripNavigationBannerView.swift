@@ -163,6 +163,15 @@ struct TripNavigationBannerView: View {
                     }
                 }
 
+                // Compact MTR best-carriage & exit card while walking/waiting/riding MTR
+                if let legIdx = currentLegIndex,
+                   legIdx < itinerary.legs.count {
+                    let activeLeg = itinerary.legs[legIdx]
+                    if activeLeg.busOperator == .mtr, let advice = activeLeg.mtrCarriageAdvice {
+                        MTRCarriageAdviceCard(advice: advice, lineCode: activeLeg.routeCode, compact: true)
+                    }
+                }
+
                 // 4. Step Controls + Speak Current Step + Timeline Toggle
                 HStack(spacing: 6) {
                     Button {

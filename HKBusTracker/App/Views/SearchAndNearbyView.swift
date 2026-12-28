@@ -46,6 +46,7 @@ struct SearchAndNearbyView: View {
     @ObservedObject var favoritesService: FavoritesService
     @ObservedObject private var commuteService = CommuteProfileService.shared
     @ObservedObject private var languageSettings = LanguageSettings.shared
+    @ObservedObject private var launchBridge = CommuteLaunchBridge.shared
 
     @State private var mode: Mode
     @State private var selectedSubTab: SubTab = .nearby
@@ -114,10 +115,13 @@ struct SearchAndNearbyView: View {
             .padding(.horizontal, 14)
             .padding(.top, 8)
 
-            // Dedicated full-width Live HKO Weather + Official Warning Icons strip
+            // Dedicated full-width Live HKO Weather + Official Warning Icons strip + TD Traffic Alerts
             #if os(macOS)
-            HKWeatherPillView(userLocation: locationManager.userLocation, fullWidthBanner: true)
-                .padding(.horizontal, 14)
+            HStack(spacing: 6) {
+                HKWeatherPillView(userLocation: locationManager.userLocation, fullWidthBanner: true)
+                TrafficAlertPillView()
+            }
+            .padding(.horizontal, 14)
             #endif
 
             if mode == .times {
@@ -134,6 +138,36 @@ struct SearchAndNearbyView: View {
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .onChange(of: favoritesService.favoriteIDs) { _, ids in
+            SharedWidgetStore.shared.updateFavoriteStops(viewModel.favoriteStops(matching: ids))
+        }
+        .onChange(of: launchBridge.pendingAction) { _, action in
+            handlePendingLaunchAction(action)
+        }
+        .onAppear {
+            handlePendingLaunchAction(launchBridge.pendingAction)
+            SharedWidgetStore.shared.updateFavoriteStops(viewModel.favoriteStops(matching: favoritesService.favoriteIDs))
+        }
+    }
+
+    private func handlePendingLaunchAction(_ action: PendingLaunchAction?) {
+        guard let action else { return }
+        switch action {
+        case .commuteHome:
+            if let home = commuteService.homePlace {
+                pendingCommuteTarget = home
+                withAnimation(.snappy(duration: 0.2)) { mode = .trip }
+                _ = launchBridge.consume()
+            }
+        case .commuteWork:
+            if let work = commuteService.workPlace {
+                pendingCommuteTarget = work
+                withAnimation(.snappy(duration: 0.2)) { mode = .trip }
+                _ = launchBridge.consume()
+            }
+        case .openStop:
+            break // handled in ContentView
+        }
     }
 
     // MARK: - Times Mode

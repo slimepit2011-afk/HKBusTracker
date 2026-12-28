@@ -72,11 +72,13 @@ public final class CommuteProfileService: ObservableObject {
         )
         homePlace = place
         save(place, forKey: homeKey)
+        SharedWidgetStore.shared.updateCommutePlaces(homeName: place.name, workName: workPlace?.name)
     }
 
     public func clearHome() {
         homePlace = nil
         defaults.removeObject(forKey: homeKey)
+        SharedWidgetStore.shared.updateCommutePlaces(homeName: nil, workName: workPlace?.name)
     }
 
     public func setWork(name: String, subtitle: String = "", coordinate: CLLocationCoordinate2D) {
@@ -89,11 +91,13 @@ public final class CommuteProfileService: ObservableObject {
         )
         workPlace = place
         save(place, forKey: workKey)
+        SharedWidgetStore.shared.updateCommutePlaces(homeName: homePlace?.name, workName: place.name)
     }
 
     public func clearWork() {
         workPlace = nil
         defaults.removeObject(forKey: workKey)
+        SharedWidgetStore.shared.updateCommutePlaces(homeName: homePlace?.name, workName: nil)
     }
 
     public func recordRecent(name: String, subtitle: String = "", coordinate: CLLocationCoordinate2D) {

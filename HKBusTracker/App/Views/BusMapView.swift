@@ -26,13 +26,16 @@ struct BusMapView: View {
             UserAnnotation()
 
             if let itinerary = navigationManager.activeItinerary ?? tripPlanner.previewedItinerary {
-                // Multi-leg transit polylines & boarding/alighting markers
+                // Multi-leg transit polylines & boarding/alighting markers (road-snapped when available)
                 ForEach(itinerary.legs) { leg in
-                    if leg.stopCoordinates.count >= 2 {
+                    let legCoords = !leg.roadPolyline.isEmpty
+                        ? leg.roadPolyline.map(\.coordinate)
+                        : leg.stopCoordinates.map(\.coordinate)
+                    if legCoords.count >= 2 {
                         let lineColor = leg.busOperator == .mtr
                             ? MTRStationDirectory.lineColor(leg.routeCode)
                             : leg.busOperator.pinColor
-                        MapPolyline(coordinates: leg.stopCoordinates.map(\.coordinate))
+                        MapPolyline(coordinates: legCoords)
                             .stroke(lineColor, style: StrokeStyle(lineWidth: 5.5, lineCap: .round, lineJoin: .round))
                     }
                     Annotation(
@@ -108,9 +111,34 @@ struct BusMapView: View {
                         .background(Circle().fill(.white))
                         .shadow(radius: 4)
                 }
-            } else if viewModel.selectedRouteStops.count >= 2, let route = viewModel.selectedRoute {
-                MapPolyline(coordinates: viewModel.selectedRouteStops.map(\.coordinate))
-                    .stroke(route.busOperator.pinColor, style: StrokeStyle(lineWidth: 4.5, lineCap: .round, lineJoin: .round))
+            } else if let route = viewModel.selectedRoute {
+                let routeCoords = viewModel.selectedRoutePolyline.count >= 2
+                    ? viewModel.selectedRoutePolyline.map(\.coordinate)
+                    : viewModel.selectedRouteStops.map(\.coordinate)
+                if routeCoords.count >= 2 {
+                    MapPolyline(coordinates: routeCoords)
+                        .stroke(route.busOperator.pinColor, style: StrokeStyle(lineWidth: 4.5, lineCap: .round, lineJoin: .round))
+                }
+            }
+
+            // Zoomed-out stop clusters (tap to zoom in cleanly)
+            ForEach(viewModel.visibleClusters) { cluster in
+                Annotation("\(cluster.count)", coordinate: cluster.coordinate, anchor: .center) {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.3)) {
+                            cameraPosition = .region(cluster.boundingRegion)
+                        }
+                    } label: {
+                        ClusterBadgeView(cluster: cluster)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(
+                        LocalizationHelper.text(
+                            en: "\(cluster.count) transit stops",
+                            tc: "\(cluster.count) 個車站"
+                        )
+                    )
+                }
             }
 
             ForEach(viewModel.visibleStops) { stop in
@@ -201,5 +229,27 @@ private struct StopPinView: View {
         }
         .scaleEffect(isSelected ? 1.1 : 1.0)
         .animation(.spring(response: 0.26, dampingFraction: 0.72), value: isSelected)
+    }
+}
+
+/// Sleek count badge rendered when nearby transit stops cluster together while zoomed out.
+private struct ClusterBadgeView: View {
+    let cluster: MapStopCluster
+
+    var body: some View {
+        let diameter: CGFloat = cluster.count >= 50 ? 40 : (cluster.count >= 15 ? 35 : 30)
+        ZStack {
+            Circle()
+                .fill(cluster.dominantOperator.pinColor.opacity(0.24))
+                .frame(width: diameter + 8, height: diameter + 8)
+            Circle()
+                .fill(cluster.dominantOperator.pinColor)
+                .frame(width: diameter, height: diameter)
+                .overlay(Circle().stroke(.white, lineWidth: 2))
+                .shadow(color: .black.opacity(0.28), radius: 3, y: 1.5)
+            Text("\(cluster.count)")
+                .font(.system(size: cluster.count >= 100 ? 11 : 12.5, weight: .bold, design: .rounded))
+                .foregroundStyle(cluster.dominantOperator.badgeTextColor)
+        }
     }
 }

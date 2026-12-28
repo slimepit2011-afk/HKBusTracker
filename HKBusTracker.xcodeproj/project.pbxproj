@@ -18,8 +18,10 @@
 		AA0000140000000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = BB0000140000000000000001 /* Assets.xcassets */; };
 		AA0000150000000000000001 /* TripItineraryDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000150000000000000001 /* TripItineraryDetailView.swift */; };
 		AA0000160000000000000001 /* TransitTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000160000000000000001 /* TransitTheme.swift */; };
+		AA0000170000000000000001 /* HKBusAppIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000170000000000000001 /* HKBusAppIntents.swift */; };
 		AA0000070000000000000001 /* HKBusCore in Frameworks */ = {isa = PBXBuildFile; productRef = DD0000010000000000000001 /* HKBusCore */; };
 		AA0000080000000000000001 /* BusLiveActivityWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000080000000000000001 /* BusLiveActivityWidget.swift */; };
+		AA0000180000000000000001 /* HKBusHomeWidgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000180000000000000001 /* HKBusHomeWidgets.swift */; };
 		AA0000090000000000000001 /* HKBusCore in Frameworks */ = {isa = PBXBuildFile; productRef = DD0000020000000000000001 /* HKBusCore */; };
 		AA0000100000000000000001 /* HKBusWidgetExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = BB0000100000000000000001 /* HKBusWidgetExtension.appex */; platformFilter = ios; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
@@ -60,8 +62,10 @@
 		BB0000140000000000000001 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		BB0000150000000000000001 /* TripItineraryDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TripItineraryDetailView.swift; sourceTree = "<group>"; };
 		BB0000160000000000000001 /* TransitTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransitTheme.swift; sourceTree = "<group>"; };
+		BB0000170000000000000001 /* HKBusAppIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HKBusAppIntents.swift; sourceTree = "<group>"; };
 		BB0000070000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		BB0000080000000000000001 /* BusLiveActivityWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BusLiveActivityWidget.swift; sourceTree = "<group>"; };
+		BB0000180000000000000001 /* HKBusHomeWidgets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HKBusHomeWidgets.swift; sourceTree = "<group>"; };
 		BB0000090000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		BB0000100000000000000001 /* HKBusWidgetExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = HKBusWidgetExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		BB0000110000000000000001 /* HKBusTracker.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = HKBusTracker.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -111,8 +115,17 @@
 			children = (
 				BB0000010000000000000001 /* HKBusTrackerApp.swift */,
 				GG0000040000000000000001 /* Views */,
+				GG0000070000000000000001 /* Intents */,
 			);
 			path = App;
+			sourceTree = "<group>";
+		};
+		GG0000070000000000000001 /* Intents */ = {
+			isa = PBXGroup;
+			children = (
+				BB0000170000000000000001 /* HKBusAppIntents.swift */,
+			);
+			path = Intents;
 			sourceTree = "<group>";
 		};
 		GG0000040000000000000001 /* Views */ = {
@@ -135,6 +148,7 @@
 			isa = PBXGroup;
 			children = (
 				BB0000080000000000000001 /* BusLiveActivityWidget.swift */,
+				BB0000180000000000000001 /* HKBusHomeWidgets.swift */,
 				BB0000090000000000000001 /* Info.plist */,
 			);
 			path = HKBusWidgetExtension;
@@ -252,6 +266,7 @@
 				AA0000130000000000000001 /* TripNavigationBannerView.swift in Sources */,
 				AA0000150000000000000001 /* TripItineraryDetailView.swift in Sources */,
 				AA0000160000000000000001 /* TransitTheme.swift in Sources */,
+				AA0000170000000000000001 /* HKBusAppIntents.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -260,6 +275,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				AA0000080000000000000001 /* BusLiveActivityWidget.swift in Sources */,
+				AA0000180000000000000001 /* HKBusHomeWidgets.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

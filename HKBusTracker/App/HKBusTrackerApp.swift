@@ -3,11 +3,17 @@ import SwiftUI
 
 @main
 struct HKBusTrackerApp: App {
+    @Environment(\.scenePhase) private var scenePhase
     @StateObject private var viewModel = BusMapViewModel()
     @StateObject private var locationManager = LocationManager()
     @StateObject private var favoritesService = FavoritesService()
     @StateObject private var liveActivityManager = LiveActivityManager.shared
     @StateObject private var weatherService = WeatherService.shared
+    @StateObject private var trafficAlertService = TrafficAlertService.shared
+
+    init() {
+        BackgroundRefreshManager.shared.register()
+    }
 
     var body: some Scene {
         WindowGroup("HK Bus Tracker", id: "main") {
@@ -19,7 +25,15 @@ struct HKBusTrackerApp: App {
             .task {
                 locationManager.requestPermissionAndStart()
                 weatherService.startMonitoring()
+                trafficAlertService.startMonitoring()
                 await viewModel.loadStops()
+            }
+            .onChange(of: scenePhase) { _, newPhase in
+                if newPhase == .background {
+                    if liveActivityManager.trackedBus != nil || TripNavigationManager.shared.isNavigating {
+                        BackgroundRefreshManager.shared.scheduleNextRefresh(afterSeconds: 60)
+                    }
+                }
             }
         }
         #if os(macOS)

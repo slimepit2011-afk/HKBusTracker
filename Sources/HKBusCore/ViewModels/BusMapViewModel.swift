@@ -11,6 +11,8 @@ public final class BusMapViewModel: ObservableObject {
 
     @Published public private(set) var allStops: [BusStop] = []
     @Published public private(set) var visibleStops: [BusStop] = []
+    @Published public private(set) var visibleClusters: [MapStopCluster] = []
+    @Published public private(set) var isClusteredView: Bool = false
     @Published public private(set) var allRoutes: [BusRoute] = []
     @Published public private(set) var isLoadingStops: Bool = false
     @Published public private(set) var stopLoadError: String?
@@ -21,6 +23,7 @@ public final class BusMapViewModel: ObservableObject {
     @Published public var selectedStop: BusStop?
     @Published public var selectedRoute: BusRoute?
     @Published public private(set) var selectedRouteStops: [BusStop] = []
+    @Published public private(set) var selectedRoutePolyline: [RoutePoint] = []
     @Published public private(set) var routeStopETAs: [String: BusETA] = [:]
     @Published public private(set) var isLoadingRouteStops: Bool = false
     @Published public private(set) var isLoadingRouteETAs: Bool = false
@@ -47,8 +50,11 @@ public final class BusMapViewModel: ObservableObject {
     private var kmbStops: [BusStop] = []
     private var citybusStops: [BusStop] = []
     private var gmbStops: [BusStop] = []
+    private var nlbStops: [BusStop] = []
     private let mtrStations: [BusStop] = MTRStationDirectory.busStops
     private let lrtStations: [BusStop] = LightRailDirectory.busStops
+    private let tramStops: [BusStop] = TramDirectory.busStops
+    private let ferryStops: [BusStop] = FerryDirectory.busStops
     private var stopsById: [String: BusStop] = [:]
 
     /// 2D Spatial Grid Index (`0.005°` ≈ 550m cells) for sub-millisecond viewport & nearest-stop queries.
@@ -57,10 +63,13 @@ public final class BusMapViewModel: ObservableObject {
 
     private var busRoutes: [BusRoute] = []
     private var gmbRoutes: [BusRoute] = []
+    private var nlbRoutes: [BusRoute] = []
+    private var nlbRouteStopsGraph: [String: [String]] = [:]
     public private(set) var routesById: [String: BusRoute] = [:]
     private var routesByOpAndCode: [String: [BusRoute]] = [:]
     private var stopRoutesIndex: [String: [String]] = [:]
     public private(set) var routeStopsGraph: [String: [String]] = [:]
+    private var roadSnapTask: Task<Void, Never>?
 
     private var regionDebounceTask: Task<Void, Never>?
     private var etaRefreshTask: Task<Void, Never>?
@@ -154,8 +163,8 @@ public final class BusMapViewModel: ObservableObject {
         }
 
         let ranked = matches.sorted { lhs, rhs in
-            let lRail = (lhs.busOperator == .mtr || lhs.busOperator == .lrt)
-            let rRail = (rhs.busOperator == .mtr || rhs.busOperator == .lrt)
+            let lRail = lhs.busOperator.isRailOrWater
+            let rRail = rhs.busOperator.isRailOrWater
             let lPrefix = lhs.nameEN.lowercased().hasPrefix(query) || lhs.nameTC.lowercased().hasPrefix(query)
             let rPrefix = rhs.nameEN.lowercased().hasPrefix(query) || rhs.nameTC.lowercased().hasPrefix(query)
             if lPrefix != rPrefix { return lPrefix }
@@ -242,13 +251,14 @@ public final class BusMapViewModel: ObservableObject {
     public func loadStops(forceRefresh: Bool = false) async {
         isLoadingStops = true
         stopLoadError = nil
-        allStops = mtrStations + lrtStations
+        allStops = mtrStations + lrtStations + tramStops + ferryStops
         rebuildSpatialGrid()
+        rebuildRoutesIndex()
         updateVisibleStops(for: currentRegion)
 
         // 1. Load local cache / bundled V2 seed immediately (0ms offline-first)
         if !forceRefresh {
-            for op in [BusOperator.kmb, .citybus, .gmb] {
+            for op in [BusOperator.kmb, .citybus, .gmb, .nlb] {
                 if let cached = await cacheService.loadStops(for: op) {
                     assignStops(cached.stops, for: op)
                     if op == .gmb, let meta = await cacheService.loadGMBRouteMeta() {
@@ -256,8 +266,14 @@ public final class BusMapViewModel: ObservableObject {
                     }
                 }
             }
+            if let nlbMeta = await cacheService.loadNLBMetadata() {
+                nlbRoutes = nlbMeta.bundle.routes
+                nlbRouteStopsGraph = nlbMeta.bundle.routeStopsGraph
+                await apiService.setNLBMetadata(routes: nlbMeta.bundle.routes, stopRouteIds: nlbMeta.bundle.stopRouteIds)
+            }
             stopRoutesIndex = await cacheService.loadStopRoutesIndex()
-            routeStopsGraph = await cacheService.loadRouteStopsGraph()
+            let baseGraph = await cacheService.loadRouteStopsGraph()
+            routeStopsGraph = mergeAllRouteGraphs(base: baseGraph)
             if let cachedRoutes = await cacheService.loadRoutes() {
                 busRoutes = cachedRoutes.routes
                 rebuildRoutesIndex()
@@ -272,15 +288,25 @@ public final class BusMapViewModel: ObservableObject {
         async let kmbLoad: Void = loadOperatorStops(.kmb, forceRefresh: forceRefresh)
         async let ctbLoad: Void = loadOperatorStops(.citybus, forceRefresh: forceRefresh)
         async let gmbLoad: Void = loadOperatorStops(.gmb, forceRefresh: forceRefresh)
+        async let nlbLoad: Void = loadOperatorStops(.nlb, forceRefresh: forceRefresh)
         async let routesLoad: Void = loadBusRoutes(forceRefresh: forceRefresh)
-        _ = await (kmbLoad, ctbLoad, gmbLoad, routesLoad)
+        _ = await (kmbLoad, ctbLoad, gmbLoad, nlbLoad, routesLoad)
 
         isLoadingStops = false
     }
 
+    private func mergeAllRouteGraphs(base: [String: [String]]) -> [String: [String]] {
+        var merged = base
+        for (k, v) in TramDirectory.routeStopsGraph { merged[k] = v }
+        for (k, v) in FerryDirectory.routeStopsGraph { merged[k] = v }
+        for (k, v) in nlbRouteStopsGraph { merged[k] = v }
+        return merged
+    }
+
     private func loadBusRoutes(forceRefresh: Bool) async {
         stopRoutesIndex = await cacheService.loadStopRoutesIndex()
-        routeStopsGraph = await cacheService.loadRouteStopsGraph()
+        let baseGraph = await cacheService.loadRouteStopsGraph()
+        routeStopsGraph = mergeAllRouteGraphs(base: baseGraph)
 
         if !forceRefresh, let cached = await cacheService.loadRoutes() {
             busRoutes = cached.routes
@@ -309,9 +335,10 @@ public final class BusMapViewModel: ObservableObject {
     private func rebuildRoutesIndex() {
         var seen = Set<String>()
         var combined: [BusRoute] = []
-        combined.reserveCapacity(busRoutes.count + gmbRoutes.count)
+        let staticRoutes = TramDirectory.routes + FerryDirectory.routes
+        combined.reserveCapacity(busRoutes.count + gmbRoutes.count + nlbRoutes.count + staticRoutes.count)
 
-        for r in busRoutes + gmbRoutes where seen.insert(r.id).inserted {
+        for r in busRoutes + gmbRoutes + nlbRoutes + staticRoutes where seen.insert(r.id).inserted {
             combined.append(r)
         }
         allRoutes = combined
@@ -325,13 +352,21 @@ public final class BusMapViewModel: ObservableObject {
     }
 
     private func loadOperatorStops(_ op: BusOperator, forceRefresh: Bool) async {
-        if op == .mtr || op == .lrt { return }
+        if op.isRailOrWater { return }
         if !forceRefresh, let cached = await cacheService.loadStops(for: op) {
             assignStops(cached.stops, for: op)
             if op == .gmb, let meta = await cacheService.loadGMBRouteMeta() {
                 await apiService.setGMBRouteMeta(meta)
             }
-            if cached.isFresh {
+            if op == .nlb, let nlbMeta = await cacheService.loadNLBMetadata(), nlbMeta.isFresh {
+                nlbRoutes = nlbMeta.bundle.routes
+                nlbRouteStopsGraph = nlbMeta.bundle.routeStopsGraph
+                routeStopsGraph = mergeAllRouteGraphs(base: routeStopsGraph)
+                rebuildRoutesIndex()
+                await apiService.setNLBMetadata(routes: nlbMeta.bundle.routes, stopRouteIds: nlbMeta.bundle.stopRouteIds)
+                return
+            }
+            if cached.isFresh && op != .nlb {
                 return
             }
         }
@@ -352,7 +387,23 @@ public final class BusMapViewModel: ObservableObject {
                 gmbRoutes = result.routes
                 rebuildRoutesIndex()
                 await cacheService.saveGMBRouteMeta(result.meta)
-            case .mtr, .lrt:
+            case .nlb:
+                let result = try await apiService.fetchNLBStopsAndRoutes()
+                fresh = result.stops
+                nlbRoutes = result.routes
+                nlbRouteStopsGraph = result.routeStopsGraph
+                for (k, v) in result.routeStopsGraph {
+                    routeStopsGraph[k] = v
+                }
+                rebuildRoutesIndex()
+                await cacheService.saveNLBMetadata(
+                    StopCacheService.NLBMetadataBundle(
+                        routes: result.routes,
+                        routeStopsGraph: result.routeStopsGraph,
+                        stopRouteIds: result.stopRouteIds
+                    )
+                )
+            case .mtr, .lrt, .tram, .ferry:
                 return
             }
             if !fresh.isEmpty {
@@ -365,9 +416,10 @@ public final class BusMapViewModel: ObservableObject {
             case .kmb: existing = kmbStops
             case .citybus: existing = citybusStops
             case .gmb: existing = gmbStops
-            case .mtr, .lrt: existing = []
+            case .nlb: existing = nlbStops
+            case .mtr, .lrt, .tram, .ferry: existing = []
             }
-            if existing.isEmpty {
+            if existing.isEmpty && op != .nlb {
                 stopLoadError = error.localizedDescription
             }
         }
@@ -381,11 +433,13 @@ public final class BusMapViewModel: ObservableObject {
             citybusStops = stops
         case .gmb:
             gmbStops = stops
-        case .mtr, .lrt:
+        case .nlb:
+            nlbStops = stops
+        case .mtr, .lrt, .tram, .ferry:
             break
         }
         let mergedBusStops = Self.mergeSharedBusStops(kmb: kmbStops, citybus: citybusStops)
-        allStops = mtrStations + lrtStations + mergedBusStops + gmbStops
+        allStops = mtrStations + lrtStations + tramStops + ferryStops + mergedBusStops + gmbStops + nlbStops
 
         var map: [String: BusStop] = [:]
         map.reserveCapacity(allStops.count + 2500)
@@ -476,12 +530,15 @@ public final class BusMapViewModel: ObservableObject {
     public func selectRoute(_ route: BusRoute) {
         selectedRoute = route
         routeStopETAs = [:]
+        roadSnapTask?.cancel()
 
         let localStops: [BusStop] = (routeStopsGraph[route.id] ?? []).compactMap { stopsById[$0] }
         if !localStops.isEmpty {
             selectedRouteStops = localStops
+            selectedRoutePolyline = localStops.map { RoutePoint(coordinate: $0.coordinate) }
             isLoadingRouteStops = false
             isLoadingRouteETAs = true
+            startRoadSnap(for: route, stops: localStops)
             Task { [weak self] in
                 guard let self else { return }
                 let etas = await self.apiService.fetchNextETAsAlongRoute(for: route, stops: localStops)
@@ -493,6 +550,7 @@ public final class BusMapViewModel: ObservableObject {
         }
 
         selectedRouteStops = []
+        selectedRoutePolyline = []
         isLoadingRouteStops = true
         isLoadingRouteETAs = true
         Task { [weak self] in
@@ -500,7 +558,9 @@ public final class BusMapViewModel: ObservableObject {
             let stops = await self.apiService.fetchRouteStops(for: route, allStopsByCompositeId: self.stopsById)
             guard self.selectedRoute?.id == route.id else { return }
             self.selectedRouteStops = stops
+            self.selectedRoutePolyline = stops.map { RoutePoint(coordinate: $0.coordinate) }
             self.isLoadingRouteStops = false
+            self.startRoadSnap(for: route, stops: stops)
 
             let etas = await self.apiService.fetchNextETAsAlongRoute(for: route, stops: stops)
             guard self.selectedRoute?.id == route.id else { return }
@@ -509,9 +569,28 @@ public final class BusMapViewModel: ObservableObject {
         }
     }
 
+    private func startRoadSnap(for route: BusRoute, stops: [BusStop]) {
+        guard !route.busOperator.isRailOrWater, stops.count >= 2 else { return }
+        roadSnapTask?.cancel()
+        roadSnapTask = Task { [weak self] in
+            let snapped = await RouteGeometryService.shared.snapRoadPolyline(
+                routeKey: route.id,
+                stops: stops,
+                busOperator: route.busOperator
+            )
+            guard !Task.isCancelled, let self, self.selectedRoute?.id == route.id else { return }
+            if snapped.count >= 2 {
+                self.selectedRoutePolyline = snapped
+            }
+        }
+    }
+
     public func clearSelectedRoute() {
+        roadSnapTask?.cancel()
+        roadSnapTask = nil
         selectedRoute = nil
         selectedRouteStops = []
+        selectedRoutePolyline = []
         routeStopETAs = [:]
         isLoadingRouteStops = false
         isLoadingRouteETAs = false
@@ -604,6 +683,22 @@ public final class BusMapViewModel: ObservableObject {
             }
         }
 
+        // Zoomed-out clustering: group dense stops into sleek count badges when span > 0.015°
+        if region.span.latitudeDelta > 0.015 && selectedRoute == nil {
+            let result = MapStopCluster.cluster(stops: inBounds, region: region, gridDivisions: 10.0)
+            var singles = result.singles
+            if let selected = selectedStop, !singles.contains(where: { $0.id == selected.id }) {
+                singles.append(selected)
+            }
+            visibleClusters = result.clusters
+            visibleStops = Array(singles.prefix(maxVisibleAnnotations))
+            isClusteredView = !result.clusters.isEmpty
+            return
+        }
+
+        visibleClusters = []
+        isClusteredView = false
+
         if inBounds.count <= maxVisibleAnnotations {
             visibleStops = inBounds
         } else {
@@ -611,10 +706,10 @@ public final class BusMapViewModel: ObservableObject {
             let latStep = max((maxLat - minLat) / gridDimension, 0.0001)
             let lonStep = max((maxLon - minLon) / gridDimension, 0.0001)
 
-            // Prioritize MTR & Light Rail hubs first so rail stations remain anchored when zoomed out
+            // Prioritize rail & ferry hubs first so major interchanges remain anchored when zoomed out
             let prioritized = inBounds.sorted { lhs, rhs in
-                let lRail = (lhs.busOperator == .mtr || lhs.busOperator == .lrt)
-                let rRail = (rhs.busOperator == .mtr || rhs.busOperator == .lrt)
+                let lRail = lhs.busOperator.isRailOrWater
+                let rRail = rhs.busOperator.isRailOrWater
                 return lRail && !rRail
             }
 
@@ -678,6 +773,10 @@ public final class BusMapViewModel: ObservableObject {
         }
     }
 
+    public func resolveStop(byId id: String) -> BusStop? {
+        stopsById[id] ?? allStops.first { $0.id == id || $0.stopId == id }
+    }
+
     private func fetchETAs(for stop: BusStop) async {
         isLoadingETAs = true
         etaError = nil
@@ -686,6 +785,7 @@ public final class BusMapViewModel: ObservableObject {
             guard !Task.isCancelled, selectedStop?.id == stop.id else { return }
             etas = mergeMissingServingRoutes(for: stop, liveETAs: fetched)
             lastETARefresh = Date()
+            syncWidgetETAs(for: stop, etas: fetched)
         } catch {
             guard !Task.isCancelled, selectedStop?.id == stop.id else { return }
             let fallback = mergeMissingServingRoutes(for: stop, liveETAs: [])
@@ -696,6 +796,30 @@ public final class BusMapViewModel: ObservableObject {
             }
         }
         isLoadingETAs = false
+    }
+
+    private func syncWidgetETAs(for stop: BusStop, etas: [BusETA]) {
+        let grouped = BusETAMerger.mergeGroups(from: etas)
+        let upcoming = grouped.compactMap { group -> WidgetPinnedETA? in
+            guard let firstDate = group.firstETA.etaDate else { return nil }
+            let backups = group.subsequentETAs.compactMap(\.etaDate).prefix(2).map { $0 }
+            return WidgetPinnedETA(
+                id: group.id,
+                busOperator: group.firstETA.busOperator,
+                route: group.route,
+                destinationEN: group.destinationEN,
+                destinationTC: group.destinationTC,
+                etaDate: firstDate,
+                secondaryETADates: backups,
+                stopId: stop.stopId,
+                stopNameEN: stop.nameEN,
+                stopNameTC: stop.nameTC,
+                remarks: group.firstETA.localizedRemarks
+            )
+        }
+        if !upcoming.isEmpty {
+            SharedWidgetStore.shared.updatePinnedETAs(Array(upcoming.prefix(6)))
+        }
     }
 
     /// Ensures every route known to serve `stop` appears in the sheet even if it currently has no live ETA.

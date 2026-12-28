@@ -49,6 +49,9 @@ public struct TripLeg: Identifiable, Hashable, Sendable {
     public var serviceHours: String?
     public var estimatedFareHKD: Double?
     public var alternativeRoutes: [String]
+    public var mtrCarriageAdvice: MTRCarriageAdvice? = nil
+    public var mtrRecommendedExit: MTRExitInfo? = nil
+    public var roadPolyline: [RoutePoint] = []
 
     public init(
         id: String,
@@ -64,7 +67,10 @@ public struct TripLeg: Identifiable, Hashable, Sendable {
         nextDepartureDate: Date? = nil,
         serviceHours: String? = nil,
         estimatedFareHKD: Double? = nil,
-        alternativeRoutes: [String] = []
+        alternativeRoutes: [String] = [],
+        mtrCarriageAdvice: MTRCarriageAdvice? = nil,
+        mtrRecommendedExit: MTRExitInfo? = nil,
+        roadPolyline: [RoutePoint] = []
     ) {
         self.id = id
         self.busOperator = busOperator
@@ -80,6 +86,9 @@ public struct TripLeg: Identifiable, Hashable, Sendable {
         self.serviceHours = serviceHours
         self.estimatedFareHKD = estimatedFareHKD
         self.alternativeRoutes = alternativeRoutes
+        self.mtrCarriageAdvice = mtrCarriageAdvice
+        self.mtrRecommendedExit = mtrRecommendedExit
+        self.roadPolyline = roadPolyline
     }
 
     public var formattedFare: String? {
@@ -124,6 +133,7 @@ public struct TripItinerary: Identifiable, Hashable, Sendable {
     public var verificationBadges: [String]
     public var warningNote: String?
     public var isLiveVerified: Bool
+    public var trafficAlerts: [TrafficAlert] = []
 
     public var summaryChain: String {
         if legs.isEmpty {

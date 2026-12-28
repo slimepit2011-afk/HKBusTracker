@@ -87,6 +87,14 @@ public final class TripNavigationManager: ObservableObject {
         if let loc = currentLocation {
             updateLocation(loc)
         }
+        if let firstLeg = itinerary.legs.first {
+            LiveActivityManager.shared.startOrUpdateNavigationActivity(
+                leg: firstLeg,
+                stopsRemaining: nil,
+                eta: activeLegETA,
+                backupETAs: Array(activeLegETAs.dropFirst())
+            )
+        }
         speakCurrentStep()
     }
 
@@ -96,6 +104,7 @@ public final class TripNavigationManager: ObservableObject {
         walkTask?.cancel()
         walkTask = nil
         speechSynthesizer.stopSpeaking(at: .immediate)
+        LiveActivityManager.shared.stopTracking()
         activeItinerary = nil
         activeLegETAs = []
         walkingSteps = []
@@ -123,15 +132,19 @@ public final class TripNavigationManager: ObservableObject {
             )
         case .waitingAtStop(let idx) where idx < itinerary.legs.count:
             let leg = itinerary.legs[idx]
+            let carHintEN = leg.mtrCarriageAdvice.map { " Board \($0.shortCarLabel) (\($0.zoneEN))." } ?? ""
+            let carHintTC = leg.mtrCarriageAdvice.map { " 建議上\($0.shortCarLabel)（\($0.zoneTC)）。" } ?? ""
             message = LocalizationHelper.text(
-                en: "Wait at \(leg.boardingStop.localizedName) for \(leg.busOperator.displayName) \(leg.routeCode).",
-                tc: "已到達 \(leg.boardingStop.localizedName)，請等候\(leg.busOperator.displayName) \(leg.routeCode)。"
+                en: "Wait at \(leg.boardingStop.localizedName) for \(leg.busOperator.displayName) \(leg.routeCode).\(carHintEN)",
+                tc: "已到達 \(leg.boardingStop.localizedName)，請等候\(leg.busOperator.displayName) \(leg.routeCode)。\(carHintTC)"
             )
         case .onboardTransit(let idx) where idx < itinerary.legs.count:
             let leg = itinerary.legs[idx]
+            let exitHintEN = (leg.mtrRecommendedExit ?? leg.mtrCarriageAdvice?.exitInfo).map { " Use \($0.shortTitle)." } ?? ""
+            let exitHintTC = (leg.mtrRecommendedExit ?? leg.mtrCarriageAdvice?.exitInfo).map { " 落車後請往\($0.shortTitle)。" } ?? ""
             message = LocalizationHelper.text(
-                en: "Onboard \(leg.busOperator.displayName) \(leg.routeCode). Ride \(leg.stopCount) stops and alight at \(leg.alightingStop.localizedName).",
-                tc: "正在乘搭\(leg.busOperator.displayName) \(leg.routeCode)，乘搭 \(leg.stopCount) 個站後於 \(leg.alightingStop.localizedName) 落車。"
+                en: "Onboard \(leg.busOperator.displayName) \(leg.routeCode). Ride \(leg.stopCount) stops and alight at \(leg.alightingStop.localizedName).\(exitHintEN)",
+                tc: "正在乘搭\(leg.busOperator.displayName) \(leg.routeCode)，乘搭 \(leg.stopCount) 個站後於 \(leg.alightingStop.localizedName) 落車。\(exitHintTC)"
             )
         case .walkingToDestination:
             message = LocalizationHelper.text(
@@ -229,15 +242,24 @@ public final class TripNavigationManager: ObservableObject {
                     nextStopNameOnboard = leg.alightingStop.localizedName
                 }
 
+                LiveActivityManager.shared.startOrUpdateNavigationActivity(
+                    leg: leg,
+                    stopsRemaining: remaining,
+                    eta: activeLegETA,
+                    backupETAs: Array(activeLegETAs.dropFirst())
+                )
+
                 let shouldAlert = alertStopsBeforeAlighting > 0 && (
                     (remaining <= alertStopsBeforeAlighting) || (distToAlight <= Double(alertStopsBeforeAlighting) * 250.0)
                 )
                 approachingDropOff = shouldAlert
                 if shouldAlert && !alertedLegIndices.contains(idx) {
                     alertedLegIndices.insert(idx)
+                    let exitHintEN = (leg.mtrRecommendedExit ?? leg.mtrCarriageAdvice?.exitInfo).map { " Head for \($0.shortTitle)." } ?? ""
+                    let exitHintTC = (leg.mtrRecommendedExit ?? leg.mtrCarriageAdvice?.exitInfo).map { " 準備前往\($0.shortTitle)。" } ?? ""
                     let voiceAlert = LocalizationHelper.text(
-                        en: "Get ready to drop off! \(remaining) stops left before \(leg.alightingStop.localizedName).",
-                        tc: "準備落車！距離 \(leg.alightingStop.localizedName) 尚餘 \(remaining) 個站。"
+                        en: "Get ready to drop off! \(remaining) stops left before \(leg.alightingStop.localizedName).\(exitHintEN)",
+                        tc: "準備落車！距離 \(leg.alightingStop.localizedName) 尚餘 \(remaining) 個站。\(exitHintTC)"
                     )
                     speak(voiceAlert)
                     Task {
@@ -401,7 +423,13 @@ public final class TripNavigationManager: ObservableObject {
                 $0.busOperator == leg.busOperator && $0.route == leg.routeCode && $0.etaDate != nil
             }
             if !Task.isCancelled {
-                activeLegETAs = Array(matches.prefix(2))
+                activeLegETAs = Array(matches.prefix(3))
+                LiveActivityManager.shared.startOrUpdateNavigationActivity(
+                    leg: leg,
+                    stopsRemaining: nil,
+                    eta: matches.first,
+                    backupETAs: Array(matches.dropFirst().prefix(2))
+                )
             }
         }
     }

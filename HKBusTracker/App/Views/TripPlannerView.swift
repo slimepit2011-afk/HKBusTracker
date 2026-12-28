@@ -592,6 +592,7 @@ struct TripPlannerView: View {
                             onInspectRoute: {
                                 planner.previewedItinerary = itinerary
                                 inspectedItinerary = itinerary
+                                Task { await planner.enrichRoadGeometry(for: itinerary) }
                             },
                             onStartNavigation: {
                                 planner.previewedItinerary = nil
