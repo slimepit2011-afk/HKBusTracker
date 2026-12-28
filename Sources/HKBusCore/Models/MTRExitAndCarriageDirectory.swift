@@ -367,14 +367,24 @@ public enum MTRExitAndCarriageDirectory {
         destinationCoordinate: CLLocationCoordinate2D? = nil
     ) -> MTRCarriageAdvice? {
         let totalCars = lineCarCounts[lineCode] ?? 8
-        let firstClassCar: Int? = (lineCode == "EAL") ? 4 : nil
         let isMovingUp = determineIsMovingUp(lineCode: lineCode, from: boardingStationCode, to: alightingStationCode)
+        // East Rail Line 9-car R-Train: First Class is Car 4 southbound (DOWN, toward Admiralty)
+        // and Car 6 northbound (UP, toward Lo Wu / Lok Ma Chau)!
+        let firstClassCar: Int? = (lineCode == "EAL") ? (isMovingUp ? 6 : 4) : nil
+
+        func avoidFirstClass(_ cars: [Int]) -> [Int] {
+            guard let fc = firstClassCar else { return cars }
+            let filtered = cars.filter { $0 != fc }
+            if !filtered.isEmpty { return filtered }
+            let adj = fc > 1 ? fc - 1 : fc + 1
+            return [adj]
+        }
 
         // 1. If next leg is another MTR line -> recommend fastest platform transfer car!
         if let next = nextLeg, next.busOperator == .mtr {
             let key = "\(alightingStationCode):\(lineCode)>\(next.routeCode)"
             let platformPos = interchangePositions[key] ?? 0.50
-            let cars = carsFor(platformPosition: platformPos, totalCars: totalCars, isMovingUp: isMovingUp)
+            let cars = avoidFirstClass(carsFor(platformPosition: platformPos, totalCars: totalCars, isMovingUp: isMovingUp))
             let zone = zoneLabel(cars: cars, totalCars: totalCars)
             let nextLineEN = MTRStationDirectory.lineNames[next.routeCode]?.en ?? next.routeCode
             let nextLineTC = MTRStationDirectory.lineNames[next.routeCode]?.tc ?? next.routeCode
@@ -395,7 +405,7 @@ public enum MTRExitAndCarriageDirectory {
         guard let coord = targetCoord else { return nil }
 
         if let exit = nearestExit(at: alightingStationCode, to: coord) {
-            let cars = carsFor(platformPosition: exit.platformPosition, totalCars: totalCars, isMovingUp: isMovingUp)
+            let cars = avoidFirstClass(carsFor(platformPosition: exit.platformPosition, totalCars: totalCars, isMovingUp: isMovingUp))
             let zone = zoneLabel(cars: cars, totalCars: totalCars)
             let reasonEN: String
             let reasonTC: String
@@ -418,17 +428,18 @@ public enum MTRExitAndCarriageDirectory {
             )
         }
 
-        // 3. Fallback if station has no exit catalog yet: middle cars are statistically fastest to concourse.
+        // 3. Honest fallback if station exits are not yet mapped
         let midCar = max(1, (totalCars + 1) / 2)
-        let cars = totalCars >= 6 ? [midCar, min(totalCars, midCar + 1)] : [midCar]
+        let rawCars = totalCars >= 6 ? [midCar, min(totalCars, midCar + 1)] : [midCar]
+        let cars = avoidFirstClass(rawCars)
         let zone = zoneLabel(cars: cars, totalCars: totalCars)
         return MTRCarriageAdvice(
             totalCars: totalCars,
             recommendedCars: cars,
             zoneEN: zone.en,
             zoneTC: zone.tc,
-            reasonEN: "Main concourse escalators",
-            reasonTC: "最接近大堂扶手電梯",
+            reasonEN: "Balanced platform position",
+            reasonTC: "均衡月台位置",
             firstClassCar: firstClassCar,
             exitInfo: nil
         )

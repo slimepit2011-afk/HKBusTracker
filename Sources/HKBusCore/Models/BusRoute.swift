@@ -59,13 +59,23 @@ public struct BusRoute: Identifiable, Codable, Hashable, Sendable {
         return destEN.isEmpty ? destTC : destEN
     }
 
-    /// Formatted first/last bus summary, e.g. "First 05:35 • Last 23:55" / "頭班 05:35 • 尾班 23:55".
+    /// Formatted first/last bus summary, normalizing post-midnight GTFS hours (`"24:45"` -> `"00:45"`).
     public var formattedServiceHours: String? {
         guard let first = firstBusTime, let last = lastBusTime else { return nil }
+        let normFirst = Self.normalizeClockText(first)
+        let normLast = Self.normalizeClockText(last)
         return LocalizationHelper.text(
-            en: "First \(first) • Last \(last)",
-            tc: "頭班 \(first) • 尾班 \(last)"
+            en: "First \(normFirst) • Last \(normLast)",
+            tc: "頭班 \(normFirst) • 尾班 \(normLast)"
         )
+    }
+
+    private static func normalizeClockText(_ raw: String) -> String {
+        let parts = raw.prefix(5).split(separator: ":")
+        guard parts.count == 2, let h = Int(parts[0]), let m = Int(parts[1]) else {
+            return raw
+        }
+        return String(format: "%02d:%02d", h % 24, m)
     }
 
     /// Formatted Octopus full fare badge, e.g. "$6.7".

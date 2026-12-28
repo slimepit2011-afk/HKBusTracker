@@ -188,19 +188,25 @@ public actor BusAPIService {
     /// Fetches NLB routes, stops, and route-stop sequences from `rt.data.gov.hk/v2/transport/nlb/`.
     public func fetchNLBStopsAndRoutes() async throws -> (stops: [BusStop], routes: [BusRoute], routeStopsGraph: [String: [String]], stopRouteIds: [String: [String]]) {
         let listRes: NLBRouteListResponse = try await getJSON("\(ctbBaseURL)/v2/transport/nlb/route.php?action=list")
-        let rawRoutes = (listRes.routes ?? []).filter { ($0.specialRoute ?? 0) == 0 }
+        let rawRoutes = listRes.routes ?? []
         let routes = rawRoutes.map { $0.toBusRoute() }
+        let isSunday = Calendar(identifier: .gregorian).component(.weekday, from: Date()) == 1
 
         // Fetch stop lists with bounded concurrency = 6
-        let stopBatches = await fetchWithConcurrencyLimit(items: routes, maxConcurrent: 6) { route -> (route: BusRoute, stops: [BusStop], fare: Double?) in
+        let stopBatches = await fetchWithConcurrencyLimit(items: routes, maxConcurrent: 6) { route -> (route: BusRoute, stops: [BusStop], fare: Double?, boardableStopIds: Set<String>) in
             let urlStr = "\(self.ctbBaseURL)/v2/transport/nlb/stop.php?action=list&routeId=\(route.direction)"
             guard let res: NLBStopListResponse = try? await self.getJSON(urlStr),
                   let rawStops = res.stops else {
-                return (route, [], nil)
+                return (route, [], nil, [])
             }
             let stops = rawStops.compactMap { $0.toBusStop() }
-            let fare = rawStops.first?.fare.flatMap(Double.init)
-            return (route, stops, fare)
+            let fareStr = isSunday ? (rawStops.first?.fareHoliday ?? rawStops.first?.fare) : rawStops.first?.fare
+            let fare = fareStr.flatMap(Double.init)
+            var boardable = Set<String>()
+            for (idx, raw) in rawStops.enumerated() where idx < rawStops.count - 1 {
+                boardable.insert(String(raw.stopId))
+            }
+            return (route, stops, fare, boardable)
         }
 
         var stopsById: [String: BusStop] = [:]
@@ -221,10 +227,13 @@ public actor BusAPIService {
                     if stopsById[s.stopId] == nil {
                         stopsById[s.stopId] = s
                     }
-                    var list = stopToRoutes[s.stopId] ?? []
-                    if !list.contains(r.direction) {
-                        list.append(r.direction)
-                        stopToRoutes[s.stopId] = list
+                    // Exclude terminal drop-off-only stop from boarding ETA index
+                    if batch.boardableStopIds.contains(s.stopId) {
+                        var list = stopToRoutes[s.stopId] ?? []
+                        if !list.contains(r.direction) {
+                            list.append(r.direction)
+                            stopToRoutes[s.stopId] = list
+                        }
                     }
                 }
             }
@@ -237,6 +246,12 @@ public actor BusAPIService {
 
     /// Fetches live NLB ETAs for a stop across all NLB routes known to serve `stopId` (with -30s safety buffer).
     public func fetchNLBETAs(stopId: String, routeIds: [String]? = nil) async throws -> [BusETA] {
+        // Lazy-load cached NLB metadata when called from Widget Extension or Siri Intents
+        if nlbStopRouteIds.isEmpty || nlbRoutesById.isEmpty,
+           let cached = await StopCacheService.shared.loadNLBMetadata() {
+            nlbStopRouteIds = cached.bundle.stopRouteIds
+            nlbRoutesById = Dictionary(cached.bundle.routes.map { ($0.direction, $0) }, uniquingKeysWith: { first, _ in first })
+        }
         let targets = routeIds ?? nlbStopRouteIds[stopId] ?? []
         guard !targets.isEmpty else { return [] }
         let lang = LocalizationHelper.isTraditionalChinese ? "zh" : "en"
@@ -411,6 +426,11 @@ public actor BusAPIService {
 
     /// Fetches live GMB (小巴) ETAs for one stop (with -30s early safety buffer).
     public func fetchGMBETAs(stopId: String) async throws -> [BusETA] {
+        // Lazy-load GMB metadata when called from Widget Extension or Siri Intents
+        if gmbRouteMetaByKey.isEmpty,
+           let cachedMeta = await StopCacheService.shared.loadGMBRouteMeta() {
+            gmbRouteMetaByKey = cachedMeta
+        }
         let escaped = stopId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? stopId
         let response: GMBEtaStopResponse
         do {
@@ -805,12 +825,22 @@ public actor BusAPIService {
                 }
             }
 
-        var seenArrivals = Set<String>()
-        return sorted.filter { eta in
-            let minuteBucket = eta.etaDate.map { String(Int($0.timeIntervalSince1970 / 60)) } ?? "none"
-            let arrivalKey = "\(eta.busOperator.rawValue):\(eta.route):\(eta.direction):\(minuteBucket)"
-            return seenArrivals.insert(arrivalKey).inserted
+        // Preserve bunched buses arriving in the same minute — only collapse true duplicate entries (≤15s apart)
+        var kept: [BusETA] = []
+        kept.reserveCapacity(sorted.count)
+        for eta in sorted {
+            if let date = eta.etaDate {
+                let isDuplicate = kept.contains { existing in
+                    existing.busOperator == eta.busOperator
+                        && existing.route == eta.route
+                        && existing.direction == eta.direction
+                        && existing.etaDate.map { abs($0.timeIntervalSince(date)) <= 15 } == true
+                }
+                if isDuplicate { continue }
+            }
+            kept.append(eta)
         }
+        return kept
     }
 
     /// Runs async work over `items` with a bounded number of concurrent child tasks.

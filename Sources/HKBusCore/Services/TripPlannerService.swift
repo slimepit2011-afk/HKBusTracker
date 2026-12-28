@@ -28,6 +28,7 @@ public final class TripPlannerService: NSObject, ObservableObject, MKLocalSearch
 
     private let completer: MKLocalSearchCompleter
     private var searchTask: Task<Void, Never>?
+    private var activePlanToken: UUID = UUID()
 
     public override init() {
         let c = MKLocalSearchCompleter()
@@ -136,6 +137,8 @@ public final class TripPlannerService: NSObject, ObservableObject, MKLocalSearch
         routesById: [String: BusRoute],
         routeStopsGraph: [String: [String]]
     ) async {
+        let token = UUID()
+        activePlanToken = token
         isPlanning = true
         planError = nil
         itineraries = []
@@ -158,6 +161,9 @@ public final class TripPlannerService: NSObject, ObservableObject, MKLocalSearch
             )
         }.value
 
+        // Cancellation guard: never let a slower older search overwrite a newer query
+        guard activePlanToken == token, !Task.isCancelled else { return }
+
         if candidates.isEmpty {
             planError = LocalizationHelper.text(
                 en: "No transit routes found within walking distance.",
@@ -167,9 +173,10 @@ public final class TripPlannerService: NSObject, ObservableObject, MKLocalSearch
             return
         }
 
+        // Verify top 6 candidates to avoid MKDirections / API storms
         var enriched: [TripItinerary] = []
         await withTaskGroup(of: TripItinerary.self) { group in
-            for candidate in candidates.prefix(10) {
+            for candidate in candidates.prefix(6) {
                 group.addTask {
                     await self.verifyAndEnrichItinerary(candidate, routesById: routesById)
                 }
@@ -178,6 +185,8 @@ public final class TripPlannerService: NSObject, ObservableObject, MKLocalSearch
                 enriched.append(item)
             }
         }
+
+        guard activePlanToken == token, !Task.isCancelled else { return }
 
         let refined = Self.pruneAndAnnotateVerifiedItineraries(enriched, preferSheltered: sheltered)
         itineraries = refined
@@ -447,9 +456,15 @@ public final class TripPlannerService: NSObject, ObservableObject, MKLocalSearch
                     for m in stop.members {
                         let memberId = "\(m.busOperator.rawValue):\(m.stopId)"
                         for entry in stopToRouteIndices[memberId] ?? [] {
+                            // Use full routeId so TKL shuttle <-> main line and LRT 705/706 branch continuations are allowed,
+                            // and outbound near origin doesn't block taking inbound on a transfer leg!
+                            if label.usedRouteCodes.contains(entry.routeId) { continue }
+                            let op = operatorFromRouteId(entry.routeId)
                             let codeKey = routeCodeKey(routeId: entry.routeId, routesById: routesById)
-                            if label.usedRouteCodes.contains(codeKey) { continue }
-                            if round >= 2 && originDirectRoadRoutes.contains(codeKey) { continue }
+                            if op != .mtr && op != .lrt && round >= 2 && originDirectRoadRoutes.contains(codeKey) {
+                                // Only block exact same road route variant near origin
+                                if label.usedRouteCodes.contains(codeKey) { continue }
+                            }
 
                             let scanKey = "\(entry.routeId)|\(firstKey)"
                             if let existing = routesToScan[scanKey] {
@@ -476,7 +491,6 @@ public final class TripPlannerService: NSObject, ObservableObject, MKLocalSearch
                 let displayName = op == .mtr
                     ? MTRStationDirectory.localizedLineName(routeCode)
                     : routeCode
-                let codeKey = "\(op.rawValue):\(routeCode)"
 
                 // Mode-aware transfer wait & perceived transfer friction
                 let prevLeg = boardInfo.state.legs.last
@@ -590,6 +604,17 @@ public final class TripPlannerService: NSObject, ObservableObject, MKLocalSearch
                         + alertPenaltyMins
 
                     let legStops = stopSequence[boardInfo.boardingIdx...alightIdx].compactMap { stopByMemberId[$0] }
+                    let expectedDir: String
+                    if op == .mtr {
+                        let isUp = MTRExitAndCarriageDirectory.determineIsMovingUp(
+                            lineCode: routeCode,
+                            from: boardInfo.boardingStop.stopId,
+                            to: alightStop.stopId
+                        )
+                        expectedDir = isUp ? "UP" : "DOWN"
+                    } else {
+                        expectedDir = routeMeta?.direction ?? ""
+                    }
                     let leg = TripLeg(
                         id: "\(round):\(routeId):\(boardInfo.boardingStop.stopId)->\(alightStop.stopId)",
                         busOperator: op,
@@ -603,11 +628,12 @@ public final class TripPlannerService: NSObject, ObservableObject, MKLocalSearch
                         liveWaitMinutes: nil,
                         nextDepartureDate: nil,
                         serviceHours: routeMeta?.formattedServiceHours,
-                        estimatedFareHKD: legFare
+                        estimatedFareHKD: legFare,
+                        direction: expectedDir
                     )
 
                     var newUsed = boardInfo.state.usedRouteCodes
-                    newUsed.insert(codeKey)
+                    newUsed.insert(routeId)
                     let newState = LabelState(
                         generalizedCost: nextGeneralizedCost,
                         actualMinutes: nextActualMins,
@@ -690,7 +716,20 @@ public final class TripPlannerService: NSObject, ObservableObject, MKLocalSearch
             if round < maxRounds {
                 let maxTransferMeters = preferSheltered ? 220.0 : 280.0
                 for (stop, state) in newlyImprovedStops {
-                    for (neighbor, walkDist) in nearbyStops(to: stop.coordinate, maxMeters: maxTransferMeters) {
+                    // Standard walking transfers (≤280m)
+                    var candidates: [(stop: BusStop, dist: Double)] = nearbyStops(to: stop.coordinate, maxMeters: maxTransferMeters)
+                    // Official HK linked rail interchange complexes (e.g. CEN↔HOK 345m, TST↔ETS 395m, MOK↔MKK 483m)
+                    if let linkedCodes = Self.officialInterchangeLinks[stop.stopId] {
+                        for code in linkedCodes {
+                            if let partner = stopByMemberId["MTR:\(code)"] ?? stopByMemberId["LRT:\(code)"] {
+                                let d = fastMeters(stop.latitude, stop.longitude, partner.latitude, partner.longitude)
+                                if !candidates.contains(where: { $0.stop.id == partner.id }) {
+                                    candidates.append((partner, d))
+                                }
+                            }
+                        }
+                    }
+                    for (neighbor, walkDist) in candidates {
                         if neighbor.id == stop.id { continue }
                         let walkMins = max(1, Int(ceil(walkDist / 75.0)))
                         let transferState = LabelState(
@@ -820,19 +859,51 @@ public final class TripPlannerService: NSObject, ObservableObject, MKLocalSearch
         return Double(item.totalMinutes) + item.totalWalkMeters * walkWeight + longWalkPenalty + transferCost + fareFactor + allRailBonus
     }
 
-    /// Checks whether a route is off-hours, tourist-sightseeing, special event/recreation, or rush-hour-only off-peak:
-    /// - Excludes open-top sightseeing `H*` (`H1`, `H2`, `H20`), recreation/event/concert `*R` (`5R`, `22R`, `101R`),
-    ///   and Sha Tin / Happy Valley Racecourse (`800–899`) routes from everyday commuter A-to-B planning.
-    /// - Filters overnight `N*` / `NA*` buses during `05:50–23:30`.
-    /// - Filters non-headway single-trip weekday rush-hour specials (`firstBusTime == nil` on KMB/CTB, e.g. `98S`, `111P`, `293S`)
-    ///   outside weekday peak windows (`Mon–Fri 07:00–09:20 & 17:15–19:30`), and checks `firstBusTime...lastBusTime` windows.
+    /// Official Hong Kong out-of-station linked rail interchange complexes (>280m apart on map).
+    private nonisolated static let officialInterchangeLinks: [String: [String]] = [
+        "CEN": ["HOK"], "HOK": ["CEN"],
+        "TST": ["ETS"], "ETS": ["TST"],
+        "MOK": ["MKK"], "MKK": ["MOK"],
+        "KOW": ["AUS"], "AUS": ["KOW"],
+        "TUM": ["295"], "295": ["TUM"],
+        "SIH": ["100"], "100": ["SIH"],
+        "TIS": ["430"], "430": ["TIS"],
+        "YUL": ["600"], "600": ["YUL"]
+    ]
+
+    /// Checks whether a route is off-hours, tourist-sightseeing, special event/recreation, or rush-hour-only off-peak.
+    /// Now enforces HK operating windows across ALL 8 modes (including MTR, LRT, Tram & Ferry!).
     private nonisolated static func isOffHoursRoute(
         busOperator: BusOperator,
         routeCode: String,
         routeMeta: BusRoute?,
         at date: Date
     ) -> Bool {
-        if busOperator == .mtr || busOperator == .lrt || busOperator == .tram || busOperator == .ferry { return false }
+        var hkCal = Calendar(identifier: .gregorian)
+        hkCal.timeZone = TimeZone(identifier: "Asia/Hong_Kong") ?? .current
+        let comps = hkCal.dateComponents([.weekday, .hour, .minute], from: date)
+        let nowMins = (comps.hour ?? 12) * 60 + (comps.minute ?? 0)
+        let weekday = comps.weekday ?? 2 // 1 = Sun, 7 = Sat
+        let isWeekday = (2...6).contains(weekday)
+        let isWeekdayRushHour = isWeekday && ((420...560).contains(nowMins) || (1035...1170).contains(nowMins))
+
+        // Enforce real overnight closures for rail & tram (no 03:00 phantom MTR/LRT/Tram itineraries!)
+        switch busOperator {
+        case .mtr:
+            // MTR operates ~05:45 (345) – 01:15 (75)
+            return nowMins > 75 && nowMins < 345
+        case .lrt:
+            // Light Rail operates ~05:30 (330) – 01:10 (70)
+            return nowMins > 70 && nowMins < 330
+        case .tram:
+            // Trams operate ~05:30 (330) – 00:15 (15)
+            return nowMins > 15 && nowMins < 330
+        case .ferry:
+            // Fall through to firstBusTime/lastBusTime check below
+            break
+        case .kmb, .citybus, .gmb, .nlb:
+            break
+        }
 
         let upper = routeCode.uppercased()
         if busOperator == .kmb || busOperator == .citybus {
@@ -850,22 +921,15 @@ public final class TripPlannerService: NSObject, ObservableObject, MKLocalSearch
             }
         }
 
-        var hkCal = Calendar(identifier: .gregorian)
-        hkCal.timeZone = TimeZone(identifier: "Asia/Hong_Kong") ?? .current
-        let comps = hkCal.dateComponents([.weekday, .hour, .minute], from: date)
-        let nowMins = (comps.hour ?? 12) * 60 + (comps.minute ?? 0)
-        let weekday = comps.weekday ?? 2 // 1 = Sun, 7 = Sat
-        let isWeekday = (2...6).contains(weekday)
-        let isWeekdayRushHour = isWeekday && ((420...560).contains(nowMins) || (1035...1170).contains(nowMins))
-
         let isNightCode = upper.hasPrefix("N") && (upper.count >= 2 && (upper.dropFirst().first?.isNumber == true || upper.hasPrefix("NA")))
         if isNightCode && (350..<1410).contains(nowMins) {
             return true
         }
 
-        // Single-departure special rush-hour KMB/CTB trips without all-day GTFS headway entries
+        // Only filter peak-only P/S suffixes when GTFS firstBusTime is missing — keep regular all-day routes (e.g. 49, 15B, 23B)!
         if (busOperator == .kmb || busOperator == .citybus) && routeMeta?.firstBusTime == nil {
-            if !isWeekdayRushHour {
+            let isLikelyPeakSpecial = upper.hasSuffix("P") || upper.hasSuffix("S") || upper.hasSuffix("X")
+            if isLikelyPeakSpecial && !isWeekdayRushHour && (upper.hasSuffix("P") || upper.hasSuffix("S")) {
                 return true
             }
         }
@@ -1013,8 +1077,8 @@ public final class TripPlannerService: NSObject, ObservableObject, MKLocalSearch
     ) -> [TripItinerary] {
         guard !verified.isEmpty else { return [] }
 
-        // Separate active live-ready routes from routes with missing-ETA warnings
-        let activePool = verified.filter { $0.warningNote == nil }
+        // Separate live-ready routes from routes missing live ETAs (NEVER prune out traffic-alerted routes!)
+        let activePool = verified.filter { $0.missingETANote == nil }
         let basePool = activePool.isEmpty ? verified : activePool
 
         // Filter out routes where real MKDirections street walking revealed an absurd >1.15km footpath
@@ -1114,9 +1178,30 @@ public final class TripPlannerService: NSObject, ObservableObject, MKLocalSearch
         }
     }
 
-    // MARK: - Octopus Fare Estimation
+    // MARK: - Octopus Fare Estimation (HK Accurate)
 
-    private nonisolated static func estimateLegFareHKD(
+    nonisolated static func airportExpressFareHKD(from: String, to: String) -> Double {
+        let pair = Set([from, to])
+        if pair == Set(["HOK", "AIR"]) || pair == Set(["HOK", "AWE"]) { return 110.0 }
+        if pair == Set(["KOW", "AIR"]) || pair == Set(["KOW", "AWE"]) { return 100.0 }
+        if pair == Set(["TSY", "AIR"]) || pair == Set(["TSY", "AWE"]) { return 65.0 }
+        if pair == Set(["HOK", "TSY"]) { return 65.0 }
+        if pair == Set(["KOW", "TSY"]) { return 55.0 }
+        if pair == Set(["HOK", "KOW"]) { return 12.0 }
+        if pair == Set(["AIR", "AWE"]) { return 6.0 }
+        return 110.0
+    }
+
+    nonisolated static func estimateMTRSingleJourneyFareHKD(from: BusStop, to: BusStop, routeCode: String) -> Double {
+        if routeCode == "AEL" {
+            return airportExpressFareHKD(from: from.stopId, to: to.stopId)
+        }
+        let distKm = from.location.distance(from: to.location) / 1000.0
+        let base = 4.9 + distKm * 0.72
+        return (min(56.0, max(4.9, base)) * 10).rounded() / 10.0
+    }
+
+    nonisolated static func estimateLegFareHKD(
         busOperator: BusOperator,
         routeMeta: BusRoute?,
         boardingStop: BusStop,
@@ -1124,16 +1209,25 @@ public final class TripPlannerService: NSObject, ObservableObject, MKLocalSearch
         hops: Int
     ) -> Double {
         if let known = routeMeta?.fullFareHKD, known > 0 {
+            // Apply realistic sectional fare estimate for short hops on long-haul bus routes
+            if (busOperator == .kmb || busOperator == .citybus || busOperator == .nlb) && known > 12.0 && hops <= 4 {
+                return (max(5.2, known * 0.65) * 10).rounded() / 10.0
+            }
             return known
         }
         let distKm = boardingStop.location.distance(from: alightingStop.location) / 1000.0
         switch busOperator {
         case .mtr:
-            let base = 4.9 + distKm * 0.72
-            return (min(27.5, max(4.9, base)) * 10).rounded() / 10.0
+            return estimateMTRSingleJourneyFareHKD(
+                from: boardingStop,
+                to: alightingStop,
+                routeCode: routeMeta?.routeCode ?? ""
+            )
         case .lrt:
-            let zones = min(4, max(1, Int(ceil(Double(hops) / 4.0))))
-            return [5.2, 5.2, 6.2, 7.0, 7.9][zones]
+            if hops <= 2 { return 5.2 }
+            if hops <= 6 { return 6.2 }
+            if hops <= 10 { return 7.0 }
+            return 7.9
         case .tram:
             return TramDirectory.adultFareHKD
         case .ferry:
@@ -1145,27 +1239,45 @@ public final class TripPlannerService: NSObject, ObservableObject, MKLocalSearch
         }
     }
 
-    private nonisolated static func estimateTotalItineraryFareHKD(legs: [TripLeg]) -> Double {
+    nonisolated static func estimateTotalItineraryFareHKD(legs: [TripLeg]) -> Double {
         guard !legs.isEmpty else { return 0 }
         var total = 0.0
-        for (idx, leg) in legs.enumerated() {
+        var idx = 0
+        while idx < legs.count {
+            let leg = legs[idx]
+
+            // Collapse consecutive paid-area MTR legs into ONE unified MTR Octopus journey fare
+            if leg.busOperator == .mtr && leg.routeCode != "AEL" {
+                var endIdx = idx
+                while endIdx + 1 < legs.count
+                    && legs[endIdx + 1].busOperator == .mtr
+                    && legs[endIdx + 1].routeCode != "AEL"
+                    && legs[endIdx].alightingStop.id == legs[endIdx + 1].boardingStop.id {
+                    endIdx += 1
+                }
+                if endIdx > idx {
+                    total += estimateMTRSingleJourneyFareHKD(
+                        from: leg.boardingStop,
+                        to: legs[endIdx].alightingStop,
+                        routeCode: leg.routeCode
+                    )
+                    idx = endIdx + 1
+                    continue
+                }
+            }
+
             let legFare = leg.estimatedFareHKD ?? 0
             if idx > 0 {
                 let prev = legs[idx - 1]
-                if prev.busOperator == .mtr && leg.busOperator == .mtr && prev.alightingStop.id == leg.boardingStop.id {
-                    total += max(1.5, legFare * 0.45)
-                    continue
-                }
+                // Official MTR <-> Light Rail free interchange (capped at LRT fare)
                 if (prev.busOperator == .mtr && leg.busOperator == .lrt) || (prev.busOperator == .lrt && leg.busOperator == .mtr) {
                     total += max(0, legFare - 5.2)
-                    continue
-                }
-                if (prev.busOperator == .mtr && leg.busOperator == .gmb) || (prev.busOperator == .gmb && leg.busOperator == .mtr) {
-                    total += max(0, legFare - 0.5)
+                    idx += 1
                     continue
                 }
             }
             total += legFare
+            idx += 1
         }
         return (total * 10).rounded() / 10.0
     }
@@ -1208,6 +1320,36 @@ public final class TripPlannerService: NSObject, ObservableObject, MKLocalSearch
     }
 
     // MARK: - Self-Fact-Checking & Reachability Verification
+
+    /// Direction-aware ETA matching shared by `TripPlannerService` and `TripNavigationManager`
+    /// so wrong-direction MTR/LRT/bus trains are NEVER counted as catchable arrivals!
+    public nonisolated static func matchesLegDirection(eta: BusETA, leg: TripLeg) -> Bool {
+        guard eta.busOperator == leg.busOperator,
+              eta.route.caseInsensitiveCompare(leg.routeCode) == .orderedSame,
+              eta.etaDate != nil else {
+            return false
+        }
+
+        if leg.busOperator == .mtr {
+            let expectedUp = MTRExitAndCarriageDirectory.determineIsMovingUp(
+                lineCode: leg.routeCode,
+                from: leg.boardingStop.stopId,
+                to: leg.alightingStop.stopId
+            )
+            let expectedDir = expectedUp ? "UP" : "DOWN"
+            return eta.direction.uppercased() == expectedDir
+        }
+
+        if !leg.direction.isEmpty && !eta.direction.isEmpty {
+            let normLeg = leg.direction.uppercased().prefix(1)
+            let normETA = eta.direction.uppercased().prefix(1)
+            if normLeg == normETA { return true }
+            if (normLeg == "O" || normLeg == "I") && (normETA == "O" || normETA == "I") {
+                return false
+            }
+        }
+        return true
+    }
 
     private func verifyAndEnrichItinerary(_ itinerary: TripItinerary, routesById: [String: BusRoute]) async -> TripItinerary {
         var copy = itinerary
@@ -1273,9 +1415,7 @@ public final class TripPlannerService: NSObject, ObservableObject, MKLocalSearch
                 let leg = copy.legs[idx]
                 group.addTask {
                     let fetched = (try? await BusAPIService.shared.fetchETAs(for: leg.boardingStop)) ?? []
-                    let filtered = fetched.filter {
-                        $0.busOperator == leg.busOperator && $0.route == leg.routeCode && $0.etaDate != nil
-                    }
+                    let filtered = fetched.filter { Self.matchesLegDirection(eta: $0, leg: leg) }
                     return (idx, filtered)
                 }
             }
@@ -1338,10 +1478,13 @@ public final class TripPlannerService: NSObject, ObservableObject, MKLocalSearch
         copy.totalMinutes = elapsedMinutes + copy.finalWalkMinutes
         copy.isLiveVerified = verifiedLegCount > 0
         if !missingLiveLegs.isEmpty {
-            copy.warningNote = LocalizationHelper.text(
+            copy.missingETANote = LocalizationHelper.text(
                 en: "No live ETA right now for: \(missingLiveLegs.joined(separator: ", "))",
                 tc: "現時暫無實時班次：\(missingLiveLegs.joined(separator: "、"))"
             )
+            if copy.warningNote == nil {
+                copy.warningNote = copy.missingETANote
+            }
         }
 
         copy.verificationBadges = badges

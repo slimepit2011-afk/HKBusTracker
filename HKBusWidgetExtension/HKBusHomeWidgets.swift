@@ -67,7 +67,8 @@ struct HKBusETATimelineProvider: TimelineProvider {
             var liveItems: [WidgetPinnedETA]? = nil
 
             if let favStop = snap.favoriteStops.first {
-                if let fetched = try? await BusAPIService.shared.fetchETAs(for: favStop), !fetched.isEmpty {
+                let fetched = await fetchETAsWithTimeout(for: favStop, timeoutSeconds: 5.0)
+                if !fetched.isEmpty {
                     let merged = BusETAMerger.mergeGroups(from: fetched)
                     liveItems = merged.prefix(4).compactMap { group in
                         guard let firstDate = group.firstETA.etaDate else { return nil }
@@ -91,6 +92,23 @@ struct HKBusETATimelineProvider: TimelineProvider {
             let entry = makeEntry(from: snap, liveItems: liveItems)
             let nextRefresh = Date().addingTimeInterval(5 * 60)
             completion(Timeline(entries: [entry], policy: .after(nextRefresh)))
+        }
+    }
+
+    private func fetchETAsWithTimeout(for stop: BusStop, timeoutSeconds: Double) async -> [BusETA] {
+        await withTaskGroup(of: [BusETA]?.self) { group in
+            group.addTask {
+                try? await BusAPIService.shared.fetchETAs(for: stop)
+            }
+            group.addTask {
+                try? await Task.sleep(nanoseconds: UInt64(timeoutSeconds * 1_000_000_000))
+                return nil
+            }
+            for await result in group {
+                group.cancelAll()
+                return result ?? []
+            }
+            return []
         }
     }
 

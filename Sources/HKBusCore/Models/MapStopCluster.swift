@@ -83,7 +83,7 @@ public struct MapStopCluster: Identifiable, Hashable, Sendable {
             if group.count == 1, let single = group.first {
                 singles.append(single)
             } else if group.count >= 2 {
-                clusters.append(MapStopCluster(id: "CLUSTER:\(key):\(group.count)", stops: group))
+                clusters.append(MapStopCluster(id: "CLUSTER:\(key)", stops: group))
             }
         }
         return (clusters, singles)

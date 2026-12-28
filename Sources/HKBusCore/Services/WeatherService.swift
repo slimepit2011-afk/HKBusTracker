@@ -262,7 +262,13 @@ public final class WeatherService: ObservableObject {
         let humidity = rhr?.humidity?.data?.first?.value
         let maxRain = (rhr?.rainfall?.data ?? []).compactMap(\.max).max() ?? 0
         let icon = rhr?.icon?.first ?? 51
-        let activeWarnings = Self.buildActiveWarnings(enDict: warnENDict, tcDict: warnTCDict)
+        // Preserve previous active warnings if `warnsum` transiently fails (`nil`) — only clear on valid `{}` response!
+        let activeWarnings: [HKOWarningSignal]
+        if let warnENDict {
+            activeWarnings = Self.buildActiveWarnings(enDict: warnENDict, tcDict: warnTCDict)
+        } else {
+            activeWarnings = snapshot?.activeWarnings ?? []
+        }
 
         snapshot = HKWeatherSnapshot(
             temperatureC: rounded1DP,
@@ -270,7 +276,7 @@ public final class WeatherService: ObservableObject {
             maxRainfallMM: maxRain,
             iconCode: icon,
             activeWarnings: activeWarnings,
-            regionalReadings: regionalReadings,
+            regionalReadings: regionalReadings.isEmpty ? (snapshot?.regionalReadings ?? []) : regionalReadings,
             updatedAt: Date()
         )
     }
@@ -378,6 +384,13 @@ public final class WeatherService: ObservableObject {
         "Sheung Shui": ("上水", 22.5019, 114.1111),
         "Tuen Mun": ("屯門", 22.3858, 113.9642),
         "Yuen Long Park": ("元朗公園", 22.4408, 114.0183),
+        "Tsuen Wan Ho Koon": ("荃灣可觀", 22.3836, 114.1078),
+        "Ta Kwu Ling": ("打鼓嶺", 22.5286, 114.1567),
+        "Lau Fau Shan": ("流浮山", 22.4689, 113.9836),
+        "Tai Mei Tuk": ("大美督", 22.4753, 114.2375),
+        "Shek Kong": ("石崗", 22.4361, 114.0847),
+        "Kau Sai Chau": ("滘西洲", 22.3694, 114.3106),
+        "Waglan Island": ("橫瀾島", 22.1822, 114.3033),
         "Wetland Park": ("濕地公園", 22.4667, 114.0089),
         "Tsing Yi": ("青衣", 22.3442, 114.1100),
         "Tsuen Wan Shing Mun Valley": ("荃灣城門谷", 22.3756, 114.1289),

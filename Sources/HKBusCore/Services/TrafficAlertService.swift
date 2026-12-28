@@ -16,11 +16,13 @@ public final class TrafficAlertXMLParser: NSObject, XMLParserDelegate {
         return f
     }()
 
-    public static func parse(data: Data) -> [TrafficAlert] {
+    public static func parse(data: Data) -> [TrafficAlert]? {
         let handler = TrafficAlertXMLParser()
         let parser = XMLParser(data: data)
         parser.delegate = handler
-        parser.parse()
+        guard parser.parse(), parser.parserError == nil else {
+            return nil
+        }
         return handler.alerts
     }
 
@@ -124,18 +126,30 @@ public final class TrafficAlertXMLParser: NSObject, XMLParserDelegate {
 
     private static func extractRouteCodes(en: String, cn: String) -> [String] {
         var found = Set<String>()
-        let patterns = [
-            #"(?:route|routes|bus|kmb|ctb)\s*(?:no\.?\s*)?([A-Z]{0,2}\d{1,3}[A-Z]{0,2})"#,
-            #"路線\s*([A-Z]{0,2}\d{1,3}[A-Z]{0,2})"#
+        // Capture full comma/and-separated lists after "route(s)" or "路線" (e.g. "routes 101, 104 and 968")
+        let blockPatterns = [
+            #"(?:route|routes|bus|kmb|ctb)\s*(?:nos?\.?\s*)?([A-Z0-9,\s&/]+(?:and\s+[A-Z0-9]+)?)"#,
+            #"路線\s*([A-Z0-9、，及與/\s]+)"#
         ]
-        for pattern in patterns {
+        let codeRegex = try? NSRegularExpression(pattern: #"\b([A-Z]{0,2}\d{1,3}[A-Z]{0,2})\b"#, options: [.caseInsensitive])
+        for pattern in blockPatterns {
             guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { continue }
             let target = pattern.contains("路線") ? cn : en
             let nsRange = NSRange(target.startIndex..<target.endIndex, in: target)
             for match in regex.matches(in: target, range: nsRange) where match.numberOfRanges >= 2 {
                 if let range = Range(match.range(at: 1), in: target) {
-                    let code = String(target[range]).uppercased()
-                    if !code.isEmpty { found.insert(code) }
+                    let snippet = String(target[range])
+                    if let codeRegex {
+                        let sRange = NSRange(snippet.startIndex..<snippet.endIndex, in: snippet)
+                        for m in codeRegex.matches(in: snippet, range: sRange) {
+                            if let cr = Range(m.range(at: 1), in: snippet) {
+                                let code = String(snippet[cr]).uppercased()
+                                if code.rangeOfCharacter(from: .decimalDigits) != nil {
+                                    found.insert(code)
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -224,7 +238,10 @@ public final class TrafficAlertService: ObservableObject {
               (200...299).contains(http.statusCode) else {
             return
         }
-        let parsed = TrafficAlertXMLParser.parse(data: data)
+        // Only replace live alerts if XML parsed cleanly — never wipe safety info on a malformed HTTP 200 page!
+        guard let parsed = TrafficAlertXMLParser.parse(data: data) else {
+            return
+        }
         alerts = parsed
         lastUpdated = Date()
         SharedWidgetStore.shared.updateAlertCount(parsed.count)
@@ -238,11 +255,20 @@ public final class TrafficAlertService: ObservableObject {
         guard !alerts.isEmpty else { return [] }
         let upper = routeCode.uppercased()
         return alerts.filter { alert in
-            if busOperator == .mtr && alert.affectedMTRLines.contains(upper) {
-                return true
+            if busOperator == .mtr {
+                return alert.affectedMTRLines.contains(upper)
             }
-            if alert.affectedRoutes.contains(upper) {
-                return true
+            if busOperator == .kmb || busOperator == .citybus || busOperator == .nlb {
+                if alert.affectedRoutes.contains(upper) {
+                    return true
+                }
+                // Match cross-harbour / major tunnel corridors against route families
+                if let num = Int(upper.prefix(while: \.isNumber)) {
+                    if alert.affectedCorridors.contains("CHT") && (101...182).contains(num) { return true }
+                    if alert.affectedCorridors.contains("EHC") && (601...694).contains(num) { return true }
+                    if alert.affectedCorridors.contains("WHC") && (900...999).contains(num) { return true }
+                    if alert.affectedCorridors.contains("TOLO") && ((72...75).contains(num) || (270...279).contains(num)) { return true }
+                }
             }
             return false
         }

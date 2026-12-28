@@ -47,6 +47,15 @@ struct ContentView: View {
         .onChange(of: launchBridge.pendingAction) { _, action in
             handleExternalAction(action)
         }
+        .onChange(of: viewModel.allStops.count) { _, _ in
+            // Retry cold-launch deep link (`hkbus://stop/...`) once offline seed stops finish loading
+            if case .openStop = launchBridge.pendingAction {
+                handleExternalAction(launchBridge.pendingAction)
+            }
+        }
+        .onChange(of: navigationManager.isNavigating) { _, isNavigating in
+            locationManager.setNavigationMode(isNavigating)
+        }
         .onOpenURL { url in
             _ = launchBridge.handleDeepLink(url)
         }

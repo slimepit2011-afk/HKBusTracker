@@ -8,9 +8,13 @@ public actor RouteGeometryService {
     public static let shared = RouteGeometryService()
 
     private struct CachedPolyline: Codable {
+        let cachedAt: Date?
+        let stopHash: String?
         let lat: [Double]
         let lon: [Double]
     }
+
+    private let cacheTTL: TimeInterval = 30 * 86_400
 
     private var memoryCache: [String: [RoutePoint]] = [:]
     private let cacheDirectory: URL
@@ -36,10 +40,11 @@ public actor RouteGeometryService {
             return stops.map { RoutePoint(coordinate: $0.coordinate) }
         }
 
+        let stopHash = stops.map(\.stopId).joined(separator: ",")
         if let mem = memoryCache[routeKey] {
             return mem
         }
-        if let disk = loadFromDisk(key: routeKey) {
+        if let disk = loadFromDisk(key: routeKey, expectedHash: stopHash) {
             memoryCache[routeKey] = disk
             return disk
         }
@@ -50,32 +55,35 @@ public actor RouteGeometryService {
             (i, anchors[i], anchors[i + 1])
         }
 
-        var segmentPoints: [Int: [RoutePoint]] = [:]
-        await withTaskGroup(of: (Int, [RoutePoint]).self) { group in
+        var segmentResults: [Int: (points: [RoutePoint], snapped: Bool)] = [:]
+        await withTaskGroup(of: (Int, [RoutePoint], Bool).self) { group in
             var iterator = segmentPairs.makeIterator()
             // Cap at 3 concurrent MKDirections calls to respect Apple Maps rate limits
             for _ in 0..<min(3, segmentPairs.count) {
                 if let pair = iterator.next() {
                     group.addTask {
-                        let pts = await Self.fetchRoadSegment(from: pair.1.coordinate, to: pair.2.coordinate)
-                        return (pair.0, pts)
+                        let res = await Self.fetchRoadSegment(from: pair.1.coordinate, to: pair.2.coordinate)
+                        return (pair.0, res.points, res.snapped)
                     }
                 }
             }
             while let result = await group.next() {
-                segmentPoints[result.0] = result.1
+                segmentResults[result.0] = (result.1, result.2)
                 if let pair = iterator.next() {
                     group.addTask {
-                        let pts = await Self.fetchRoadSegment(from: pair.1.coordinate, to: pair.2.coordinate)
-                        return (pair.0, pts)
+                        let res = await Self.fetchRoadSegment(from: pair.1.coordinate, to: pair.2.coordinate)
+                        return (pair.0, res.points, res.snapped)
                     }
                 }
             }
         }
 
         var stitched: [RoutePoint] = []
+        var anySnapped = false
         for i in 0..<segmentPairs.count {
-            let pts = segmentPoints[i] ?? [
+            let entry = segmentResults[i]
+            if entry?.snapped == true { anySnapped = true }
+            let pts = entry?.points ?? [
                 RoutePoint(coordinate: segmentPairs[i].1.coordinate),
                 RoutePoint(coordinate: segmentPairs[i].2.coordinate)
             ]
@@ -86,9 +94,10 @@ public actor RouteGeometryService {
             }
         }
 
-        if stitched.count >= 2 {
+        // NEVER persist pure offline straight-line fallbacks to cache/disk!
+        if stitched.count >= 2 && anySnapped {
             memoryCache[routeKey] = stitched
-            saveToDisk(points: stitched, key: routeKey)
+            saveToDisk(points: stitched, key: routeKey, stopHash: stopHash)
         }
         return stitched
     }
@@ -109,7 +118,7 @@ public actor RouteGeometryService {
         return result
     }
 
-    private static func fetchRoadSegment(from: CLLocationCoordinate2D, to: CLLocationCoordinate2D) async -> [RoutePoint] {
+    private static func fetchRoadSegment(from: CLLocationCoordinate2D, to: CLLocationCoordinate2D) async -> (points: [RoutePoint], snapped: Bool) {
         let fallback = [RoutePoint(coordinate: from), RoutePoint(coordinate: to)]
         let req = MKDirections.Request()
         req.source = MKMapItem(placemark: MKPlacemark(coordinate: from))
@@ -117,11 +126,11 @@ public actor RouteGeometryService {
         req.transportType = .automobile
         guard let res = try? await MKDirections(request: req).calculate(),
               let route = res.routes.first else {
-            return fallback
+            return (fallback, false)
         }
         let count = route.polyline.pointCount
         let mapPoints = route.polyline.points()
-        guard count >= 2 else { return fallback }
+        guard count >= 2 else { return (fallback, false) }
 
         // Downsample dense road polylines slightly to keep rendering silky smooth
         let strideStep = max(1, count / 45)
@@ -135,7 +144,7 @@ public actor RouteGeometryService {
         if i - strideStep != count - 1 {
             points.append(RoutePoint(coordinate: mapPoints[count - 1].coordinate))
         }
-        return points
+        return (points, true)
     }
 
     private func cacheFileURL(for key: String) -> URL {
@@ -143,7 +152,7 @@ public actor RouteGeometryService {
         return cacheDirectory.appendingPathComponent("\(safe).json")
     }
 
-    private func loadFromDisk(key: String) -> [RoutePoint]? {
+    private func loadFromDisk(key: String, expectedHash: String) -> [RoutePoint]? {
         let url = cacheFileURL(for: key)
         guard let data = try? Data(contentsOf: url),
               let decoded = try? JSONDecoder().decode(CachedPolyline.self, from: data),
@@ -151,15 +160,21 @@ public actor RouteGeometryService {
               decoded.lat.count >= 2 else {
             return nil
         }
+        if let savedHash = decoded.stopHash, savedHash != expectedHash {
+            return nil
+        }
+        if let cachedAt = decoded.cachedAt, Date().timeIntervalSince(cachedAt) > cacheTTL {
+            return nil
+        }
         return zip(decoded.lat, decoded.lon).map {
             RoutePoint(coordinate: CLLocationCoordinate2D(latitude: $0.0, longitude: $0.1))
         }
     }
 
-    private func saveToDisk(points: [RoutePoint], key: String) {
+    private func saveToDisk(points: [RoutePoint], key: String, stopHash: String) {
         do {
             try FileManager.default.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
-            let payload = CachedPolyline(lat: points.map(\.latitude), lon: points.map(\.longitude))
+            let payload = CachedPolyline(cachedAt: Date(), stopHash: stopHash, lat: points.map(\.latitude), lon: points.map(\.longitude))
             let data = try JSONEncoder().encode(payload)
             try data.write(to: cacheFileURL(for: key), options: .atomic)
         } catch {}

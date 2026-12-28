@@ -395,14 +395,14 @@ final class HKBusCoreTests: XCTestCase {
         </list>
         """
         let alerts = TrafficAlertXMLParser.parse(data: Data(xml.utf8))
-        XCTAssertEqual(alerts.count, 1)
-        let alert = try XCTUnwrap(alerts.first)
+        XCTAssertEqual(alerts?.count, 1)
+        let alert = try XCTUnwrap(alerts?.first)
         XCTAssertEqual(alert.severity, .high)
         XCTAssertTrue(alert.affectedMTRLines.contains("TWL"))
         XCTAssertTrue(alert.affectedRoutes.contains("101"))
         XCTAssertTrue(alert.affectedCorridors.contains("CHT"))
 
-        let hits = TrafficAlertService.alertsAffecting(routeCode: "TWL", busOperator: .mtr, in: alerts)
+        let hits = TrafficAlertService.alertsAffecting(routeCode: "TWL", busOperator: .mtr, in: alerts ?? [])
         XCTAssertEqual(hits.count, 1)
     }
 
@@ -502,5 +502,130 @@ final class HKBusCoreTests: XCTestCase {
         let ctx = WidgetTrackedActivityContext(stopId: "MOK", operatorRaw: "KMB", route: "101", direction: "O", stopName: "Mong Kok", destination: "Central")
         store.saveTrackedActivityContext(ctx)
         XCTAssertEqual(store.loadTrackedActivityContext()?.route, "101")
+    }
+
+    // MARK: - V3.1 Audit Regression Tests
+
+    func testDirectionAwareETAMatching() throws {
+        let mtrLeg = TripLeg(
+            id: "twl-up",
+            busOperator: .mtr,
+            routeCode: "TWL",
+            displayRouteName: "Tsuen Wan Line",
+            boardingStop: BusStop(stopId: "TST", busOperator: .mtr, nameEN: "Tsim Sha Tsui", nameTC: "尖沙咀", latitude: 22.2976, longitude: 114.1722),
+            alightingStop: BusStop(stopId: "MOK", busOperator: .mtr, nameEN: "Mong Kok", nameTC: "旺角", latitude: 22.3193, longitude: 114.1694),
+            stopCount: 3,
+            estimatedRideMinutes: 6,
+            direction: "UP"
+        )
+        let upTrain = BusETA(id: "u", busOperator: .mtr, route: "TWL", direction: "UP", destinationEN: "Tsuen Wan", destinationTC: "荃灣", etaDate: Date().addingTimeInterval(180), remarksEN: "", remarksTC: "", etaSequence: 1)
+        let downTrain = BusETA(id: "d", busOperator: .mtr, route: "TWL", direction: "DOWN", destinationEN: "Central", destinationTC: "中環", etaDate: Date().addingTimeInterval(120), remarksEN: "", remarksTC: "", etaSequence: 1)
+        XCTAssertTrue(TripPlannerService.matchesLegDirection(eta: upTrain, leg: mtrLeg))
+        XCTAssertFalse(TripPlannerService.matchesLegDirection(eta: downTrain, leg: mtrLeg), "Wrong-direction MTR train must be rejected")
+    }
+
+    func testEALFirstClassCarMirroredAndAvoided() throws {
+        let ktlLeg = TripLeg(
+            id: "ktl", busOperator: .mtr, routeCode: "KTL", displayRouteName: "KTL",
+            boardingStop: BusStop(stopId: "KOT", busOperator: .mtr, nameEN: "KOT", nameTC: "九龍塘", latitude: 22.3369, longitude: 114.1761),
+            alightingStop: BusStop(stopId: "MOK", busOperator: .mtr, nameEN: "MOK", nameTC: "旺角", latitude: 22.3193, longitude: 114.1694),
+            stopCount: 3, estimatedRideMinutes: 6
+        )
+        // Southbound (DOWN): SHT -> KOT -> First Class is Car 4
+        let south = try XCTUnwrap(MTRExitAndCarriageDirectory.recommend(lineCode: "EAL", boardingStationCode: "SHT", alightingStationCode: "KOT", nextLeg: ktlLeg))
+        XCTAssertEqual(south.firstClassCar, 4)
+        XCTAssertFalse(south.recommendedCars.contains(4), "Standard commuter advice must avoid First Class Car 4 southbound")
+
+        // Northbound (UP): KOT -> SHT -> First Class is Car 6
+        let north = try XCTUnwrap(MTRExitAndCarriageDirectory.recommend(lineCode: "EAL", boardingStationCode: "KOT", alightingStationCode: "SHT", destinationCoordinate: CLLocationCoordinate2D(latitude: 22.3822, longitude: 114.1879)))
+        XCTAssertEqual(north.firstClassCar, 6)
+        XCTAssertFalse(north.recommendedCars.contains(6), "Standard commuter advice must avoid First Class Car 6 northbound")
+    }
+
+    func testAccurateAirportExpressAndUnifiedMTRFares() throws {
+        XCTAssertEqual(TripPlannerService.airportExpressFareHKD(from: "HOK", to: "AIR"), 110.0)
+        XCTAssertEqual(TripPlannerService.airportExpressFareHKD(from: "KOW", to: "AIR"), 100.0)
+        XCTAssertEqual(TripPlannerService.airportExpressFareHKD(from: "TSY", to: "AIR"), 65.0)
+
+        let leg1 = TripLeg(
+            id: "1", busOperator: .mtr, routeCode: "TML", displayRouteName: "TML",
+            boardingStop: BusStop(stopId: "KAT", busOperator: .mtr, nameEN: "Kai Tak", nameTC: "啟德", latitude: 22.3304, longitude: 114.1995),
+            alightingStop: BusStop(stopId: "HUH", busOperator: .mtr, nameEN: "Hung Hom", nameTC: "紅磡", latitude: 22.3029, longitude: 114.1816),
+            stopCount: 3, estimatedRideMinutes: 6, estimatedFareHKD: 7.5
+        )
+        let leg2 = TripLeg(
+            id: "2", busOperator: .mtr, routeCode: "EAL", displayRouteName: "EAL",
+            boardingStop: BusStop(stopId: "HUH", busOperator: .mtr, nameEN: "Hung Hom", nameTC: "紅磡", latitude: 22.3029, longitude: 114.1816),
+            alightingStop: BusStop(stopId: "ADM", busOperator: .mtr, nameEN: "Admiralty", nameTC: "金鐘", latitude: 22.2790, longitude: 114.1646),
+            stopCount: 2, estimatedRideMinutes: 7, estimatedFareHKD: 7.5
+        )
+        let unified = TripPlannerService.estimateTotalItineraryFareHKD(legs: [leg1, leg2])
+        XCTAssertLessThan(unified, 12.0, "Consecutive MTR legs must be priced as one unified journey, not summed separately")
+    }
+
+    func testJointRouteMergerSeparatesDifferentTermini() throws {
+        let base = Date()
+        let etas = [
+            BusETA(id: "k1", busOperator: .kmb, route: "101", direction: "O", destinationEN: "KENNEDY TOWN", destinationTC: "堅尼地城", etaDate: base.addingTimeInterval(180), remarksEN: "", remarksTC: "", etaSequence: 1),
+            BusETA(id: "c1", busOperator: .citybus, route: "101", direction: "O", destinationEN: "Central", destinationTC: "中環", etaDate: base.addingTimeInterval(360), remarksEN: "", remarksTC: "", etaSequence: 1)
+        ]
+        let merged = BusETAMerger.mergeGroups(from: etas)
+        XCTAssertEqual(merged.count, 2, "Different termini must not merge and mislabel each other")
+    }
+
+    func testBundledDataHygieneAndMalformedXMLSafety() async throws {
+        let kmb = await StopCacheService.shared.loadStops(for: .kmb)
+        let outOfHK = (kmb?.stops ?? []).filter { $0.latitude < 22.15 || $0.latitude > 22.58 }
+        XCTAssertTrue(outOfHK.isEmpty, "Bundled KMB stops must all sit within Hong Kong bounds")
+
+        let graph = await StopCacheService.shared.loadRouteStopsGraph()
+        let dupRoutes = graph.filter { (_, seq) in (0..<max(0, seq.count - 1)).contains { seq[$0] == seq[$0 + 1] } }
+        XCTAssertTrue(dupRoutes.isEmpty, "Bundled route graph must have zero consecutive duplicate stops")
+
+        let badXML = Data("<html><body>502 Bad Gateway</body>".utf8)
+        XCTAssertNil(TrafficAlertXMLParser.parse(data: badXML), "Malformed XML must return nil so existing safety alerts are preserved")
+    }
+
+    func testTrafficAlertMultiRouteAndCorridorMatching() throws {
+        let xml = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <list>
+          <message>
+            <INCIDENT_HEADING_EN>Road Incident</INCIDENT_HEADING_EN>
+            <LOCATION_EN>Cross Harbour Tunnel</LOCATION_EN>
+            <ID>999002</ID>
+            <CONTENT_EN>Due to accident, bus routes 101, 104 and 111 are diverted.</CONTENT_EN>
+          </message>
+        </list>
+        """
+        let alerts = try XCTUnwrap(TrafficAlertXMLParser.parse(data: Data(xml.utf8)))
+        let alert = try XCTUnwrap(alerts.first)
+        XCTAssertTrue(alert.affectedRoutes.contains("101"))
+        XCTAssertTrue(alert.affectedRoutes.contains("104"))
+        XCTAssertTrue(alert.affectedRoutes.contains("111"))
+        XCTAssertFalse(TrafficAlertService.alertsAffecting(routeCode: "118", busOperator: .kmb, in: alerts).isEmpty, "CHT corridor should match 1xx cross-harbour routes")
+    }
+
+    func testTramETAsDeterministicAndOvernightRailClosed() async throws {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "Asia/Hong_Kong")!
+        let noon = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 12, day: 28, hour: 12, minute: 0)))
+        let a = TramDirectory.scheduledETAs(forStopId: "PFS", referenceDate: noon)
+        let b = TramDirectory.scheduledETAs(forStopId: "PFS", referenceDate: noon)
+        XCTAssertEqual(a.map(\.etaDate), b.map(\.etaDate))
+
+        let threeAM = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 12, day: 28, hour: 3, minute: 0)))
+        let graph: [String: [String]] = ["MTR:TML:O": ["MTR:KAT", "MTR:TKW", "MTR:HOM", "MTR:HUH"]]
+        let mtrOnly = TripPlannerService.runIntelligentRAPTOR(
+            origin: CLLocationCoordinate2D(latitude: 22.3304, longitude: 114.1995),
+            destination: CLLocationCoordinate2D(latitude: 22.3029, longitude: 114.1816),
+            destinationName: "Hung Hom",
+            allStops: MTRStationDirectory.busStops,
+            routesById: [:],
+            routeStopsGraph: graph,
+            preferSheltered: false,
+            referenceDate: threeAM
+        )
+        XCTAssertTrue(mtrOnly.allSatisfy { $0.legs.isEmpty }, "MTR must not operate at 03:00 HK time")
     }
 }

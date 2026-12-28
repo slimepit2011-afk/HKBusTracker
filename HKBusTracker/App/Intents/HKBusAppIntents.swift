@@ -22,6 +22,15 @@ struct NextBusHomeIntent: AppIntent {
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
         let snapshot = SharedWidgetStore.shared.loadSnapshot()
+        // Prefer user's explicitly pinned live route if still upcoming
+        if let pinned = snapshot.pinnedETAs.first, pinned.etaDate > Date().addingTimeInterval(-60) {
+            let mins = max(0, Int(floor(pinned.etaDate.timeIntervalSinceNow / 60.0)))
+            let backup = pinned.secondaryETADates.first.map {
+                " Next in \(max(0, Int(floor($0.timeIntervalSinceNow / 60.0)))) min."
+            } ?? ""
+            return .result(dialog: "Next pinned \(pinned.busOperator.displayName) \(pinned.route) to \(pinned.localizedDestination) from \(pinned.localizedStopName) arrives in \(mins) min.\(backup)")
+        }
+
         if let favStop = snapshot.favoriteStops.first,
            let live = try? await BusAPIService.shared.fetchETAs(for: favStop),
            let first = live.first(where: { $0.etaDate != nil }),
@@ -29,11 +38,6 @@ struct NextBusHomeIntent: AppIntent {
             let backup = live.dropFirst().first(where: { $0.busOperator == first.busOperator && $0.route == first.route && $0.etaDate != nil })?.minutesRemaining()
             let backupText = backup.map { " Next in \($0) min." } ?? ""
             return .result(dialog: "Next \(first.busOperator.displayName) \(first.route) to \(first.localizedDestination) from \(favStop.localizedName) arrives in \(mins) min.\(backupText)")
-        }
-
-        if let pinned = snapshot.pinnedETAs.first {
-            let mins = max(0, Int(floor(pinned.etaDate.timeIntervalSinceNow / 60.0)))
-            return .result(dialog: "Next \(pinned.busOperator.displayName) \(pinned.route) to \(pinned.localizedDestination) arrives in \(mins) min.")
         }
 
         return .result(dialog: "Open HK Bus Tracker and favorite a stop or pin a route first.")

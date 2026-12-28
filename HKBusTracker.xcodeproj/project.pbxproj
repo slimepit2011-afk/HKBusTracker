@@ -16,6 +16,8 @@
 		AA0000120000000000000001 /* TripPlannerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000120000000000000001 /* TripPlannerView.swift */; };
 		AA0000130000000000000001 /* TripNavigationBannerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000130000000000000001 /* TripNavigationBannerView.swift */; };
 		AA0000140000000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = BB0000140000000000000001 /* Assets.xcassets */; };
+		AA0000190000000000000001 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = BB0000190000000000000001 /* PrivacyInfo.xcprivacy */; };
+		AA0000200000000000000001 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = BB0000190000000000000001 /* PrivacyInfo.xcprivacy */; };
 		AA0000150000000000000001 /* TripItineraryDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000150000000000000001 /* TripItineraryDetailView.swift */; };
 		AA0000160000000000000001 /* TransitTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000160000000000000001 /* TransitTheme.swift */; };
 		AA0000170000000000000001 /* HKBusAppIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000170000000000000001 /* HKBusAppIntents.swift */; };
@@ -60,6 +62,7 @@
 		BB0000120000000000000001 /* TripPlannerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TripPlannerView.swift; sourceTree = "<group>"; };
 		BB0000130000000000000001 /* TripNavigationBannerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TripNavigationBannerView.swift; sourceTree = "<group>"; };
 		BB0000140000000000000001 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		BB0000190000000000000001 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		BB0000150000000000000001 /* TripItineraryDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TripItineraryDetailView.swift; sourceTree = "<group>"; };
 		BB0000160000000000000001 /* TransitTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransitTheme.swift; sourceTree = "<group>"; };
 		BB0000170000000000000001 /* HKBusAppIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HKBusAppIntents.swift; sourceTree = "<group>"; };
@@ -105,6 +108,7 @@
 			children = (
 				GG0000030000000000000001 /* App */,
 				BB0000140000000000000001 /* Assets.xcassets */,
+				BB0000190000000000000001 /* PrivacyInfo.xcprivacy */,
 				BB0000070000000000000001 /* Info.plist */,
 			);
 			path = HKBusTracker;
@@ -193,6 +197,7 @@
 			buildConfigurationList = CL0000030000000000000001 /* Build configuration list for PBXNativeTarget "HKBusWidgetExtension" */;
 			buildPhases = (
 				SS0000020000000000000001 /* Sources */,
+				RR0000020000000000000001 /* Resources */,
 				FF0000020000000000000001 /* Frameworks */,
 			);
 			buildRules = (
@@ -246,6 +251,15 @@
 			buildActionMask = 2147483647;
 			files = (
 				AA0000140000000000000001 /* Assets.xcassets in Resources */,
+				AA0000190000000000000001 /* PrivacyInfo.xcprivacy in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		RR0000020000000000000001 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA0000200000000000000001 /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -323,7 +337,9 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				DEVELOPMENT_TEAM = 8SBYARZ5T9;
+				"CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]" = "HKBusTracker/HKBusTracker-iOS.entitlements";
+				"CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]" = "HKBusTracker/HKBusTracker-iOS.entitlements";
+				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "HKBusTracker/HKBusTracker-macOS.entitlements";
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_OUTGOING_NETWORK_CONNECTIONS = YES;
 				INFOPLIST_FILE = HKBusTracker/Info.plist;
@@ -339,7 +355,9 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				DEVELOPMENT_TEAM = 8SBYARZ5T9;
+				"CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]" = "HKBusTracker/HKBusTracker-iOS.entitlements";
+				"CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]" = "HKBusTracker/HKBusTracker-iOS.entitlements";
+				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "HKBusTracker/HKBusTracker-macOS.entitlements";
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_OUTGOING_NETWORK_CONNECTIONS = YES;
 				INFOPLIST_FILE = HKBusTracker/Info.plist;
@@ -354,7 +372,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				DEVELOPMENT_TEAM = 8SBYARZ5T9;
+				CODE_SIGN_ENTITLEMENTS = HKBusWidgetExtension/HKBusWidgetExtension.entitlements;
 				INFOPLIST_FILE = HKBusWidgetExtension/Info.plist;
 				PRODUCT_BUNDLE_IDENTIFIER = com.hkbus.HKBusTracker.LiveActivity;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -369,7 +387,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				DEVELOPMENT_TEAM = 8SBYARZ5T9;
+				CODE_SIGN_ENTITLEMENTS = HKBusWidgetExtension/HKBusWidgetExtension.entitlements;
 				INFOPLIST_FILE = HKBusWidgetExtension/Info.plist;
 				PRODUCT_BUNDLE_IDENTIFIER = com.hkbus.HKBusTracker.LiveActivity;
 				PRODUCT_NAME = "$(TARGET_NAME)";

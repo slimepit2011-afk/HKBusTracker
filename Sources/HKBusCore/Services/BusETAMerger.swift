@@ -50,8 +50,10 @@ public enum BusETAMerger {
             if eta.busOperator == .kmb || eta.busOperator == .citybus {
                 let normRoute = eta.route.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
                 let normDir = normalizeBusDirection(eta.direction)
-                // Group by route + normalized direction so KMB "O" and CTB "O"/"outbound" unite cleanly.
-                bucketKey = "JOINT_BUS:\(normRoute):\(normDir)"
+                let normDest = normalizeDestination(eta.destinationEN.isEmpty ? eta.destinationTC : eta.destinationEN)
+                // Include normalized destination so different short-working termini never merge & mislabel each other,
+                // while true joint routes (e.g. KMB "KENNEDY TOWN" & CTB "Kennedy Town") share the exact same key!
+                bucketKey = "JOINT_BUS:\(normRoute):\(normDir):\(normDest)"
             } else {
                 let dest = eta.localizedDestination.trimmingCharacters(in: .whitespacesAndNewlines)
                 bucketKey = "\(eta.busOperator.rawValue):\(eta.route):\(eta.direction):\(dest)"
@@ -65,8 +67,8 @@ public enum BusETAMerger {
             }
         }
 
-        // Second pass: if a joint bus route appeared with KMB using "O" and CTB using "I" (or empty direction)
-        // at the same single physical stop AND their destination strings overlap, merge those two buckets too.
+        // Second pass: pair KMB & Citybus entries sharing the same route whose normalized EN/TC destinations overlap
+        // (e.g. one side provides TC "堅尼地城" only while the other provides EN "Kennedy Town" or inverted O/I flag).
         var finalOrder: [String] = []
         var finalBuckets: [String: [BusETA]] = [:]
         var mergedKeys = Set<String>()
@@ -83,7 +85,7 @@ public enum BusETAMerger {
                         guard let otherItems = buckets[otherKey] else { continue }
                         let opsA = Set(items.map(\.busOperator))
                         let opsB = Set(otherItems.map(\.busOperator))
-                        // Only cross-direction merge if they are different operators (KMB vs CTB) with matching destinations
+                        // Only merge KMB <-> CTB when destinations actually match (never merge opposite termini!)
                         if opsA.isDisjoint(with: opsB), destinationsCompatible(items, otherItems) {
                             items.append(contentsOf: otherItems)
                             mergedKeys.insert(otherKey)
@@ -195,14 +197,12 @@ public enum BusETAMerger {
         result.reserveCapacity(sorted.count)
         for eta in sorted {
             if let date = eta.etaDate {
+                // Tighten dedupe to 15s so bunched buses arriving in the same minute are preserved!
                 let isDup = result.contains { existing in
                     existing.busOperator == eta.busOperator
-                        && existing.etaDate.map { abs($0.timeIntervalSince(date)) <= 30 } == true
+                        && existing.etaDate.map { abs($0.timeIntervalSince(date)) <= 15 } == true
                 }
                 if isDup { continue }
-            } else {
-                let hasSameOpStatic = result.contains { $0.busOperator == eta.busOperator }
-                if hasSameOpStatic { continue }
             }
             result.append(eta)
         }

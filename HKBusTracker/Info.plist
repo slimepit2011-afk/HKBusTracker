@@ -20,6 +20,8 @@
 	<string>3</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>HKBusTracker uses your location to center the map on you and show the nearest KMB, Citybus, Minibus, NLB, Tram, Ferry, and MTR stops.</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>HKBusTracker uses background location during active turn-by-turn transit navigation so voice announcements and alighting alerts continue working while your screen is locked.</string>
 	<key>UILaunchScreen</key>
 	<dict/>
 	<key>NSSupportsLiveActivities</key>
@@ -27,6 +29,8 @@
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>fetch</string>
+		<string>location</string>
+		<string>audio</string>
 	</array>
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>

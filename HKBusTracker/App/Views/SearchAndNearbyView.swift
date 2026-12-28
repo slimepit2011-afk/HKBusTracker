@@ -156,15 +156,15 @@ struct SearchAndNearbyView: View {
         case .commuteHome:
             if let home = commuteService.homePlace {
                 pendingCommuteTarget = home
-                withAnimation(.snappy(duration: 0.2)) { mode = .trip }
-                _ = launchBridge.consume()
             }
+            withAnimation(.snappy(duration: 0.2)) { mode = .trip }
+            _ = launchBridge.consume()
         case .commuteWork:
             if let work = commuteService.workPlace {
                 pendingCommuteTarget = work
-                withAnimation(.snappy(duration: 0.2)) { mode = .trip }
-                _ = launchBridge.consume()
             }
+            withAnimation(.snappy(duration: 0.2)) { mode = .trip }
+            _ = launchBridge.consume()
         case .openStop:
             break // handled in ContentView
         }

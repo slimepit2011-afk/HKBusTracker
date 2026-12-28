@@ -15,8 +15,31 @@ public final class LocationManager: NSObject, ObservableObject, CLLocationManage
         self.authorizationStatus = mgr.authorizationStatus
         super.init()
         mgr.delegate = self
-        mgr.desiredAccuracy = kCLLocationAccuracyBest
-        mgr.distanceFilter = 10
+        // Battery-friendly idle accuracy; upgrades automatically during active `導航`
+        mgr.desiredAccuracy = kCLLocationAccuracyHundredMeters
+        mgr.distanceFilter = 25
+    }
+
+    /// Toggles high-precision background GPS during active turn-by-turn transit navigation (`導航`).
+    public func setNavigationMode(_ active: Bool) {
+        if active {
+            manager.desiredAccuracy = kCLLocationAccuracyBestForNavigation
+            manager.distanceFilter = 10
+            #if os(iOS)
+            manager.allowsBackgroundLocationUpdates = true
+            manager.pausesLocationUpdatesAutomatically = false
+            #endif
+            if isAuthorized {
+                manager.startUpdatingLocation()
+            }
+        } else {
+            manager.desiredAccuracy = kCLLocationAccuracyHundredMeters
+            manager.distanceFilter = 25
+            #if os(iOS)
+            manager.allowsBackgroundLocationUpdates = false
+            manager.pausesLocationUpdatesAutomatically = true
+            #endif
+        }
     }
 
     public var isPermissionDenied: Bool {
@@ -67,9 +90,15 @@ public final class LocationManager: NSObject, ObservableObject, CLLocationManage
     }
 
     nonisolated public func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        // Pick the most accurate valid fix from this batch.
-        let valid = locations.filter { $0.horizontalAccuracy >= 0 }
-        guard let best = valid.min(by: { $0.horizontalAccuracy < $1.horizontalAccuracy }) ?? locations.last else {
+        // Drop stale cached fixes (>60s old) and pick the freshest accurate fix in this batch.
+        let now = Date()
+        let fresh = locations.filter { $0.horizontalAccuracy >= 0 && abs($0.timestamp.timeIntervalSince(now)) <= 60 }
+        guard let best = fresh.sorted(by: { lhs, rhs in
+            if abs(lhs.timestamp.timeIntervalSince(rhs.timestamp)) > 10 {
+                return lhs.timestamp > rhs.timestamp
+            }
+            return lhs.horizontalAccuracy < rhs.horizontalAccuracy
+        }).first else {
             return
         }
         Task { @MainActor in

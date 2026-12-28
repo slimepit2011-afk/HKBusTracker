@@ -18,6 +18,10 @@ public actor StopCacheService {
     public init(cacheDirectory: URL? = nil, ttl: TimeInterval = 7 * 86_400) {
         if let cacheDirectory {
             self.cacheDirectory = cacheDirectory
+        } else if let groupURL = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: SharedWidgetStore.appGroupIdentifier) {
+            self.cacheDirectory = groupURL
+                .appendingPathComponent("Library/Caches", isDirectory: true)
+                .appendingPathComponent("HKBusTrackerCacheV2", isDirectory: true)
         } else {
             let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
                 ?? FileManager.default.temporaryDirectory
@@ -54,7 +58,8 @@ public actor StopCacheService {
            let data = try? Data(contentsOf: seedURL),
            let payload = try? JSONDecoder().decode(CachedStopPayload.self, from: data),
            !payload.stops.isEmpty {
-            return (payload.stops, true)
+            let age = Date().timeIntervalSince(payload.cachedAt)
+            return (payload.stops, age < ttl)
         }
 
         return nil
@@ -91,7 +96,7 @@ public actor StopCacheService {
            let data = try? Data(contentsOf: seedURL),
            let payload = try? JSONDecoder().decode(CachedRoutesPayload.self, from: data),
            !payload.routes.isEmpty {
-            return (payload.routes, true)
+            return (payload.routes, Date().timeIntervalSince(payload.cachedAt) < ttl)
         }
         return nil
     }

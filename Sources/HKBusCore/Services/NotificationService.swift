@@ -38,7 +38,14 @@ public final class NotificationService: ObservableObject {
         }
 
         let targetDate = etaDate.addingTimeInterval(-TimeInterval(leadMinutes * 60))
-        let delay = max(5.0, targetDate.timeIntervalSinceNow)
+        let delay = targetDate.timeIntervalSinceNow
+        guard delay > 5.0 else {
+            lastScheduledMessage = LocalizationHelper.text(
+                en: "Arrives too soon for a \(leadMinutes) min reminder.",
+                tc: "班次快將到達，無法設定提前 \(leadMinutes) 分鐘提示。"
+            )
+            return false
+        }
         let fireTime = Date().addingTimeInterval(delay)
 
         let content = UNMutableNotificationContent()

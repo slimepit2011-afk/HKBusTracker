@@ -175,8 +175,10 @@ public enum FerryDirectory {
             if adjNow < startMins - 15 || adjNow > endMins { continue }
 
             let cycle = max(1, spec.headwayMinutes)
-            let mod = adjNow % cycle
-            let firstWait = mod == 0 ? 1 : (cycle - mod)
+            // Anchor sailing headway deterministically to first sailing `startMins` instead of midnight modulo
+            let elapsed = max(0, adjNow - startMins)
+            let mod = elapsed % cycle
+            let firstWait = adjNow < startMins ? (startMins - adjNow) : (mod == 0 ? 1 : (cycle - mod))
 
             let remarkEN: String
             let remarkTC: String

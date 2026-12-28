@@ -29,6 +29,8 @@ public final class LiveActivityManager: ObservableObject {
     #if os(iOS) && canImport(ActivityKit)
     private var currentActivity: Activity<BusLiveActivityAttributes>?
     #endif
+    private var activityTask: Task<Void, Never>?
+    private var activityGeneration: Int = 0
     private var countdownTask: Task<Void, Never>?
 
     public init() {}
@@ -91,12 +93,16 @@ public final class LiveActivityManager: ObservableObject {
             !($0.busOperator == pinned.busOperator && $0.route == pinned.route && $0.stopId == pinned.stopId)
         }
         existing.insert(pinned, at: 0)
-        SharedWidgetStore.shared.updatePinnedETAs(existing)
+        SharedWidgetStore.shared.updatePinnedETAs(existing, forceReload: true)
 
         #if os(iOS) && canImport(ActivityKit)
         BackgroundRefreshManager.shared.scheduleNextRefresh(afterSeconds: 60)
-        Task {
+        activityGeneration += 1
+        let gen = activityGeneration
+        activityTask?.cancel()
+        activityTask = Task {
             await endAllActivities()
+            guard !Task.isCancelled, self.activityGeneration == gen else { return }
             guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
             let attributes = BusLiveActivityAttributes(
                 route: info.route,
@@ -116,11 +122,16 @@ public final class LiveActivityManager: ObservableObject {
                 lastRefreshedAt: Date()
             )
             let content = ActivityContent(state: state, staleDate: info.etaDate.addingTimeInterval(120))
-            currentActivity = try? Activity.request(
+            let created = try? Activity.request(
                 attributes: attributes,
                 content: content,
                 pushType: nil
             )
+            if self.activityGeneration == gen {
+                currentActivity = created
+            } else if let created {
+                await created.end(nil, dismissalPolicy: .immediate)
+            }
         }
         #endif
     }
@@ -231,11 +242,13 @@ public final class LiveActivityManager: ObservableObject {
     public func stopTracking() {
         countdownTask?.cancel()
         countdownTask = nil
+        activityGeneration += 1
+        activityTask?.cancel()
         trackedBus = nil
         menuBarTitle = "HKBus"
         SharedWidgetStore.shared.clearTrackedActivityContext()
         #if os(iOS) && canImport(ActivityKit)
-        Task {
+        activityTask = Task {
             await endAllActivities()
         }
         #endif
@@ -258,7 +271,13 @@ public final class LiveActivityManager: ObservableObject {
             menuBarTitle = "HKBus"
             return
         }
-        let mins = max(0, Int(floor(tracked.etaDate.timeIntervalSinceNow / 60.0)))
+        let secsLeft = tracked.etaDate.timeIntervalSinceNow
+        // Auto-expire stale tracked departures (>2 min past ETA) so menu bar doesn't show "101 • Now" forever
+        if secsLeft < -120 {
+            stopTracking()
+            return
+        }
+        let mins = max(0, Int(floor(secsLeft / 60.0)))
         menuBarTitle = mins == 0 ? "\(tracked.route) • Now" : "\(tracked.route) • \(mins)m"
     }
 

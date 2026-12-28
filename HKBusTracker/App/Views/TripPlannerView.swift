@@ -93,6 +93,20 @@ struct TripPlannerView: View {
             )
             .padding(.horizontal, 14)
 
+            if locationManager.userLocation == nil {
+                Label(
+                    LocalizationHelper.text(
+                        en: "Using Tsim Sha Tsui as starting point — enable Location for current GPS.",
+                        tc: "未取得定位，暫以尖沙咀為起點（請開啟定位權限）。"
+                    ),
+                    systemImage: "location.slash"
+                )
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(.orange)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 14)
+            }
+
             if planner.isPlanning {
                 VStack(spacing: 10) {
                     ProgressView()

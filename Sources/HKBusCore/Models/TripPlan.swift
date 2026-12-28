@@ -49,6 +49,7 @@ public struct TripLeg: Identifiable, Hashable, Sendable {
     public var serviceHours: String?
     public var estimatedFareHKD: Double?
     public var alternativeRoutes: [String]
+    public var direction: String = ""
     public var mtrCarriageAdvice: MTRCarriageAdvice? = nil
     public var mtrRecommendedExit: MTRExitInfo? = nil
     public var roadPolyline: [RoutePoint] = []
@@ -68,6 +69,7 @@ public struct TripLeg: Identifiable, Hashable, Sendable {
         serviceHours: String? = nil,
         estimatedFareHKD: Double? = nil,
         alternativeRoutes: [String] = [],
+        direction: String = "",
         mtrCarriageAdvice: MTRCarriageAdvice? = nil,
         mtrRecommendedExit: MTRExitInfo? = nil,
         roadPolyline: [RoutePoint] = []
@@ -86,6 +88,7 @@ public struct TripLeg: Identifiable, Hashable, Sendable {
         self.serviceHours = serviceHours
         self.estimatedFareHKD = estimatedFareHKD
         self.alternativeRoutes = alternativeRoutes
+        self.direction = direction
         self.mtrCarriageAdvice = mtrCarriageAdvice
         self.mtrRecommendedExit = mtrRecommendedExit
         self.roadPolyline = roadPolyline
@@ -132,6 +135,7 @@ public struct TripItinerary: Identifiable, Hashable, Sendable {
     public var recommendationReason: String? = nil
     public var verificationBadges: [String]
     public var warningNote: String?
+    public var missingETANote: String? = nil
     public var isLiveVerified: Bool
     public var trafficAlerts: [TrafficAlert] = []
 

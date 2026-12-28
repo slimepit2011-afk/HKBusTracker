@@ -150,7 +150,8 @@ public enum TramDirectory {
 
         let isPeak = (7...9).contains(hour) || (17...20).contains(hour)
         let headwayMins = isPeak ? 4 : 6
-        let stopOffset = abs(stopId.hashValue) % headwayMins
+        // Deterministic offset across launches (avoid String.hashValue which randomizes per process!)
+        let stopOffset = stopId.utf8.reduce(0) { $0 + Int($1) } % headwayMins
 
         var items: [BusETA] = []
         let destSpecs: [(dir: String, route: String, destEN: String, destTC: String, phase: Int)] = meta.directions.compactMap { d in

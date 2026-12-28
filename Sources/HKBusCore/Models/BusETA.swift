@@ -422,11 +422,14 @@ public struct HKKFETADTO: Codable, Sendable {
     public let ETA: String?
 
     public func toBusETA(routeCode: String, pierId: String, destEN: String, destTC: String, sequence: Int) -> BusETA? {
-        guard let etaStr = ETA, let etaDate = ETADateParser.parse(etaStr) else { return nil }
+        guard let etaStr = ETA, let arrivalDate = ETADateParser.parse(etaStr) else { return nil }
         let dirCode = (direction == "inbound") ? "I" : "O"
         let schedNote = session_time.map { String($0.prefix(5)) }
-        let rmkEN = schedNote.map { "HKKF • Sailing \($0)" } ?? "HKKF Live"
-        let rmkTC = schedNote.map { "港九小輪 • 開出 \($0)" } ?? "港九小輪 實時"
+
+        // HKKF API's `ETA` is the estimated ARRIVAL at the destination pier for an already-departed sailing,
+        // NOT the departure time from the origin pier. Annotate it honestly as an en-route destination arrival.
+        let rmkEN = schedNote.map { "En route (sailed \($0)) • Arr dest" } ?? "En route • Arr dest"
+        let rmkTC = schedNote.map { "航行中（已於 \($0) 開出）• 抵達終點" } ?? "航行中 • 抵達終點"
         return BusETA(
             id: "FERRY:\(pierId):\(routeCode):\(dirCode):\(sequence):\(etaStr)",
             busOperator: .ferry,
@@ -434,7 +437,7 @@ public struct HKKFETADTO: Codable, Sendable {
             direction: dirCode,
             destinationEN: destEN,
             destinationTC: destTC,
-            etaDate: etaDate,
+            etaDate: arrivalDate,
             remarksEN: rmkEN,
             remarksTC: rmkTC,
             etaSequence: sequence

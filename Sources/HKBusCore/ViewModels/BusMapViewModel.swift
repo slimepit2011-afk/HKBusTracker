@@ -369,6 +369,10 @@ public final class BusMapViewModel: ObservableObject {
             if cached.isFresh && op != .nlb {
                 return
             }
+            // Avoid bulk >6,000-request CTB/GMB crawls on startup — only run them on explicit forceRefresh!
+            if op == .citybus || op == .gmb {
+                return
+            }
         }
 
         do {
@@ -407,6 +411,18 @@ public final class BusMapViewModel: ObservableObject {
                 return
             }
             if !fresh.isEmpty {
+                let existingCount: Int
+                switch op {
+                case .kmb: existingCount = kmbStops.count
+                case .citybus: existingCount = citybusStops.count
+                case .gmb: existingCount = gmbStops.count
+                case .nlb: existingCount = nlbStops.count
+                case .mtr, .lrt, .tram, .ferry: existingCount = 0
+                }
+                // Never overwrite a healthy cached stop dataset with a partial network response (<70%)!
+                if existingCount > 100 && fresh.count < Int(Double(existingCount) * 0.70) {
+                    return
+                }
                 assignStops(fresh, for: op)
                 await cacheService.saveStops(fresh, for: op)
             }
@@ -779,13 +795,18 @@ public final class BusMapViewModel: ObservableObject {
 
     private func fetchETAs(for stop: BusStop) async {
         isLoadingETAs = true
+        defer { isLoadingETAs = false }
         etaError = nil
         do {
             let fetched = try await apiService.fetchETAs(for: stop)
             guard !Task.isCancelled, selectedStop?.id == stop.id else { return }
             etas = mergeMissingServingRoutes(for: stop, liveETAs: fetched)
             lastETARefresh = Date()
-            syncWidgetETAs(for: stop, etas: fetched)
+            // Only refresh widget snapshot if this stop is saved as a Favorite (avoid clobbering user's pinned routes!)
+            let snap = SharedWidgetStore.shared.loadSnapshot()
+            if snap.favoriteStops.first?.id == stop.id {
+                syncWidgetETAs(for: stop, etas: fetched)
+            }
         } catch {
             guard !Task.isCancelled, selectedStop?.id == stop.id else { return }
             let fallback = mergeMissingServingRoutes(for: stop, liveETAs: [])
@@ -795,7 +816,6 @@ public final class BusMapViewModel: ObservableObject {
                 etas = fallback
             }
         }
-        isLoadingETAs = false
     }
 
     private func syncWidgetETAs(for stop: BusStop, etas: [BusETA]) {

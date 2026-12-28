@@ -118,6 +118,7 @@ public final class SharedWidgetStore: @unchecked Sendable {
     private let snapshotKey = "hkbus.widget.snapshot.v3"
     private let trackedContextKey = "hkbus.widget.trackedContext.v3"
     private let lock = NSLock()
+    private static var lastTimelineReloadAt: Date = .distantPast
 
     public init(defaults: UserDefaults? = nil) {
         if let defaults {
@@ -139,14 +140,14 @@ public final class SharedWidgetStore: @unchecked Sendable {
         return decoded
     }
 
-    public func saveSnapshot(_ snapshot: WidgetSnapshot, reloadWidgets: Bool = true) {
+    public func saveSnapshot(_ snapshot: WidgetSnapshot, reloadWidgets: Bool = true, forceReload: Bool = false) {
         lock.lock()
         if let data = try? JSONEncoder().encode(snapshot) {
             defaults.set(data, forKey: snapshotKey)
         }
         lock.unlock()
         if reloadWidgets {
-            Self.reloadTimelines()
+            Self.reloadTimelines(force: forceReload)
         }
     }
 
@@ -154,14 +155,14 @@ public final class SharedWidgetStore: @unchecked Sendable {
         var snap = loadSnapshot()
         snap.favoriteStops = Array(stops.prefix(6))
         snap.updatedAt = Date()
-        saveSnapshot(snap)
+        saveSnapshot(snap, forceReload: true)
     }
 
-    public func updatePinnedETAs(_ etas: [WidgetPinnedETA]) {
+    public func updatePinnedETAs(_ etas: [WidgetPinnedETA], forceReload: Bool = false) {
         var snap = loadSnapshot()
         snap.pinnedETAs = Array(etas.prefix(6))
         snap.updatedAt = Date()
-        saveSnapshot(snap)
+        saveSnapshot(snap, forceReload: forceReload)
     }
 
     public func updateCommutePlaces(homeName: String?, workName: String?) {
@@ -169,14 +170,15 @@ public final class SharedWidgetStore: @unchecked Sendable {
         snap.homeName = homeName
         snap.workName = workName
         snap.updatedAt = Date()
-        saveSnapshot(snap)
+        saveSnapshot(snap, forceReload: true)
     }
 
     public func updateAlertCount(_ count: Int) {
         var snap = loadSnapshot()
+        guard snap.activeAlertCount != count else { return }
         snap.activeAlertCount = count
         snap.updatedAt = Date()
-        saveSnapshot(snap)
+        saveSnapshot(snap, forceReload: false)
     }
 
     public func saveTrackedActivityContext(_ context: WidgetTrackedActivityContext) {
@@ -203,7 +205,13 @@ public final class SharedWidgetStore: @unchecked Sendable {
         defaults.removeObject(forKey: trackedContextKey)
     }
 
-    public static func reloadTimelines() {
+    /// Throttles passive WidgetKit reloads to once per 3 minutes to preserve daily budget.
+    public static func reloadTimelines(force: Bool = false) {
+        let now = Date()
+        if !force && now.timeIntervalSince(lastTimelineReloadAt) < 180 {
+            return
+        }
+        lastTimelineReloadAt = now
         #if os(iOS) && canImport(WidgetKit)
         WidgetCenter.shared.reloadAllTimelines()
         #endif

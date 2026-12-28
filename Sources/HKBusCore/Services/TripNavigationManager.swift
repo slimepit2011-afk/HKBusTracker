@@ -120,31 +120,41 @@ public final class TripNavigationManager: ObservableObject {
 
     // MARK: - Bilingual Voice Guidance (zh-HK Cantonese / English)
 
+    private func spokenRouteName(for leg: TripLeg) -> String {
+        if leg.busOperator == .mtr {
+            return "\(leg.busOperator.displayName)\(MTRStationDirectory.localizedLineName(leg.routeCode))"
+        }
+        return "\(leg.busOperator.displayName) \(leg.routeCode)"
+    }
+
     public func speakCurrentStep() {
         guard isVoiceEnabled, let itinerary = activeItinerary else { return }
         let message: String
         switch phase {
         case .walkingToBoard(let idx) where idx < itinerary.legs.count:
             let leg = itinerary.legs[idx]
+            let spoken = spokenRouteName(for: leg)
             message = LocalizationHelper.text(
-                en: "Walk to \(leg.boardingStop.localizedName) to board \(leg.busOperator.displayName) route \(leg.routeCode).",
-                tc: "請步行前往 \(leg.boardingStop.localizedName)，乘搭\(leg.busOperator.displayName) \(leg.routeCode)。"
+                en: "Walk to \(leg.boardingStop.localizedName) to board \(spoken).",
+                tc: "請步行前往 \(leg.boardingStop.localizedName)，乘搭\(spoken)。"
             )
         case .waitingAtStop(let idx) where idx < itinerary.legs.count:
             let leg = itinerary.legs[idx]
+            let spoken = spokenRouteName(for: leg)
             let carHintEN = leg.mtrCarriageAdvice.map { " Board \($0.shortCarLabel) (\($0.zoneEN))." } ?? ""
             let carHintTC = leg.mtrCarriageAdvice.map { " 建議上\($0.shortCarLabel)（\($0.zoneTC)）。" } ?? ""
             message = LocalizationHelper.text(
-                en: "Wait at \(leg.boardingStop.localizedName) for \(leg.busOperator.displayName) \(leg.routeCode).\(carHintEN)",
-                tc: "已到達 \(leg.boardingStop.localizedName)，請等候\(leg.busOperator.displayName) \(leg.routeCode)。\(carHintTC)"
+                en: "Wait at \(leg.boardingStop.localizedName) for \(spoken).\(carHintEN)",
+                tc: "已到達 \(leg.boardingStop.localizedName)，請等候\(spoken)。\(carHintTC)"
             )
         case .onboardTransit(let idx) where idx < itinerary.legs.count:
             let leg = itinerary.legs[idx]
+            let spoken = spokenRouteName(for: leg)
             let exitHintEN = (leg.mtrRecommendedExit ?? leg.mtrCarriageAdvice?.exitInfo).map { " Use \($0.shortTitle)." } ?? ""
             let exitHintTC = (leg.mtrRecommendedExit ?? leg.mtrCarriageAdvice?.exitInfo).map { " 落車後請往\($0.shortTitle)。" } ?? ""
             message = LocalizationHelper.text(
-                en: "Onboard \(leg.busOperator.displayName) \(leg.routeCode). Ride \(leg.stopCount) stops and alight at \(leg.alightingStop.localizedName).\(exitHintEN)",
-                tc: "正在乘搭\(leg.busOperator.displayName) \(leg.routeCode)，乘搭 \(leg.stopCount) 個站後於 \(leg.alightingStop.localizedName) 落車。\(exitHintTC)"
+                en: "Onboard \(spoken). Ride \(leg.stopCount) stops and alight at \(leg.alightingStop.localizedName).\(exitHintEN)",
+                tc: "正在乘搭\(spoken)，乘搭 \(leg.stopCount) 個站後於 \(leg.alightingStop.localizedName) 落車。\(exitHintTC)"
             )
         case .walkingToDestination:
             message = LocalizationHelper.text(
@@ -164,6 +174,12 @@ public final class TripNavigationManager: ObservableObject {
 
     private func speak(_ text: String) {
         guard isVoiceEnabled, !text.isEmpty else { return }
+        #if os(iOS)
+        // Configure playback audio session so voice navigation speaks reliably with the screen locked!
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, mode: .voicePrompt, options: [.duckOthers, .interruptSpokenAudioAndMixWithOthers])
+        try? session.setActive(true)
+        #endif
         speechSynthesizer.stopSpeaking(at: .immediate)
         let utterance = AVSpeechUtterance(string: text)
         let langCode = LocalizationHelper.isTraditionalChinese ? "zh-HK" : "en-GB"
@@ -200,12 +216,21 @@ public final class TripNavigationManager: ObservableObject {
 
         case .waitingAtStop(let idx):
             guard idx < itinerary.legs.count else { return }
-            let boardStop = itinerary.legs[idx].boardingStop
+            let leg = itinerary.legs[idx]
+            let boardStop = leg.boardingStop
             let dist = location.distance(from: boardStop.location)
             distanceToTargetMeters = dist
             let waitMins = activeLegETA?.minutesRemaining() ?? 3
-            updateRemainingMinutes(itinerary: itinerary, activeLegIndex: idx, currentLegRemainingMins: waitMins + itinerary.legs[idx].estimatedRideMinutes)
-            if dist > 140 {
+            updateRemainingMinutes(itinerary: itinerary, activeLegIndex: idx, currentLegRemainingMins: waitMins + leg.estimatedRideMinutes)
+            // Require vehicle-like speed (>=4.5 m/s) OR moving meaningfully closer to the next stop to avoid false-onboard triggers!
+            let movingAlongRoute: Bool = {
+                guard leg.stopCoordinates.count >= 2 else { return false }
+                let nextStop = leg.stopCoordinates[1]
+                let boardToNext = boardStop.location.distance(from: nextStop.location)
+                let userToNext = location.distance(from: nextStop.location)
+                return userToNext + 80.0 < boardToNext
+            }()
+            if dist > 140 && (location.speed >= 4.5 || movingAlongRoute) {
                 phase = .onboardTransit(legIndex: idx)
                 etaPollingTask?.cancel()
                 activeLegETAs = []
@@ -277,7 +302,8 @@ public final class TripNavigationManager: ObservableObject {
                 updateRemainingMinutes(itinerary: itinerary, activeLegIndex: idx, currentLegRemainingMins: max(1, Int(ceil(distToAlight / 350.0))))
             }
 
-            if distToAlight <= 85 {
+            let nearFinalStop = (stopsRemainingOnboard == nil) || ((stopsRemainingOnboard ?? 99) <= 1)
+            if distToAlight <= 85 && nearFinalStop {
                 advanceAfterAlighting(legIndex: idx, itinerary: itinerary)
             }
 
@@ -419,9 +445,7 @@ public final class TripNavigationManager: ObservableObject {
         let leg = itinerary.legs[legIndex]
 
         if let etas = try? await BusAPIService.shared.fetchETAs(for: leg.boardingStop) {
-            let matches = etas.filter {
-                $0.busOperator == leg.busOperator && $0.route == leg.routeCode && $0.etaDate != nil
-            }
+            let matches = etas.filter { TripPlannerService.matchesLegDirection(eta: $0, leg: leg) }
             if !Task.isCancelled {
                 activeLegETAs = Array(matches.prefix(3))
                 LiveActivityManager.shared.startOrUpdateNavigationActivity(
