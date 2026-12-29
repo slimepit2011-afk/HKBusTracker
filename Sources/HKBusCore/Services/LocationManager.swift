@@ -20,6 +20,33 @@ public final class LocationManager: NSObject, ObservableObject, CLLocationManage
         mgr.distanceFilter = 25
     }
 
+    public var isAlwaysAuthorized: Bool {
+        authorizationStatus == .authorizedAlways
+    }
+
+    public var needsAlwaysUpgradeForBackgroundNav: Bool {
+        #if os(iOS)
+        return authorizationStatus == .authorizedWhenInUse
+        #else
+        return false
+        #endif
+    }
+
+    /// Escalates from When-In-Use to Always location on iOS so voice navigation and
+    /// alighting alerts keep working reliably while the screen is locked.
+    public func requestAlwaysAuthorizationForNavigation() {
+        #if os(iOS)
+        switch manager.authorizationStatus {
+        case .authorizedWhenInUse:
+            manager.requestAlwaysAuthorization()
+        case .notDetermined:
+            manager.requestWhenInUseAuthorization()
+        default:
+            break
+        }
+        #endif
+    }
+
     /// Toggles high-precision background GPS during active turn-by-turn transit navigation (`導航`).
     public func setNavigationMode(_ active: Bool) {
         if active {
@@ -28,6 +55,7 @@ public final class LocationManager: NSObject, ObservableObject, CLLocationManage
             #if os(iOS)
             manager.allowsBackgroundLocationUpdates = true
             manager.pausesLocationUpdatesAutomatically = false
+            requestAlwaysAuthorizationForNavigation()
             #endif
             if isAuthorized {
                 manager.startUpdatingLocation()

@@ -184,14 +184,14 @@ public enum FerryDirectory {
             let remarkTC: String
             switch spec.operatorKind {
             case .starFerry:
-                remarkEN = "Star Ferry • Scheduled"
-                remarkTC = "天星小輪 • 按時間表"
+                remarkEN = "Star Ferry • Estimated headway"
+                remarkTC = "天星小輪 • 預計班距"
             case .sunFerry:
-                remarkEN = "Sun Ferry • Scheduled"
-                remarkTC = "新渡輪 • 按時間表"
+                remarkEN = "Sun Ferry • Estimated headway"
+                remarkTC = "新渡輪 • 預計班距"
             case .hkkf:
-                remarkEN = "HKKF • Scheduled"
-                remarkTC = "港九小輪 • 按時間表"
+                remarkEN = "HKKF • Estimated schedule"
+                remarkTC = "港九小輪 • 預計時間表"
             }
 
             let dirCode = isOutbound ? "O" : "I"
@@ -210,7 +210,8 @@ public enum FerryDirectory {
                         etaDate: etaDate,
                         remarksEN: remarkEN,
                         remarksTC: remarkTC,
-                        etaSequence: seq + 1
+                        etaSequence: seq + 1,
+                        isEstimated: true
                     )
                 )
             }

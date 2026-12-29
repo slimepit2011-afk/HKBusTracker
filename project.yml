@@ -13,6 +13,9 @@ targets:
     platform: [iOS, macOS]
     sources:
       - path: HKBusTracker/App
+      - path: HKBusTracker/Assets.xcassets
+      - path: HKBusTracker/PrivacyInfo.xcprivacy
+        buildPhase: resources
     info:
       path: HKBusTracker/Info.plist
     dependencies:
@@ -23,15 +26,22 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.hkbus.HKBusTracker
+        MARKETING_VERSION: "3.1"
+        CURRENT_PROJECT_VERSION: "4"
         SWIFT_VERSION: "5.9"
         ENABLE_APP_SANDBOX: YES
         ENABLE_OUTGOING_NETWORK_CONNECTIONS: YES
         INFOPLIST_FILE: HKBusTracker/Info.plist
+        "CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]": HKBusTracker/HKBusTracker-iOS.entitlements
+        "CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]": HKBusTracker/HKBusTracker-iOS.entitlements
+        "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]": HKBusTracker/HKBusTracker-macOS.entitlements
   HKBusWidgetExtension:
     type: app-extension
     platform: iOS
     sources:
       - path: HKBusWidgetExtension
+      - path: HKBusTracker/PrivacyInfo.xcprivacy
+        buildPhase: resources
     info:
       path: HKBusWidgetExtension/Info.plist
     dependencies:
@@ -40,5 +50,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.hkbus.HKBusTracker.LiveActivity
+        MARKETING_VERSION: "3.1"
+        CURRENT_PROJECT_VERSION: "4"
         SWIFT_VERSION: "5.9"
         INFOPLIST_FILE: HKBusWidgetExtension/Info.plist
+        CODE_SIGN_ENTITLEMENTS: HKBusWidgetExtension/HKBusWidgetExtension.entitlements

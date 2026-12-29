@@ -333,8 +333,10 @@ final class HKBusCoreTests: XCTestCase {
         let hkkfETA = try XCTUnwrap(hkkfDTO.toBusETA(routeCode: "HKKF2", pierId: "HKKF_CEN4", destEN: "Yung Shue Wan", destTC: "榕樹灣", sequence: 1))
         XCTAssertEqual(hkkfETA.busOperator, .ferry)
         XCTAssertEqual(hkkfETA.route, "HKKF2")
-        XCTAssertNotNil(hkkfETA.etaDate)
+        XCTAssertNil(hkkfETA.etaDate, "HKKF destination-arrival ETA must never be counted down as an origin departure")
+        XCTAssertTrue(hkkfETA.isEstimated)
         XCTAssertTrue(hkkfETA.remarksEN.contains("17:40"))
+        XCTAssertTrue(hkkfETA.remarksEN.contains("18:04"))
     }
 
     func testTramAndFerryDirectoriesAndScheduledETAs() throws {
@@ -627,5 +629,170 @@ final class HKBusCoreTests: XCTestCase {
             referenceDate: threeAM
         )
         XCTAssertTrue(mtrOnly.allSatisfy { $0.legs.isEmpty }, "MTR must not operate at 03:00 HK time")
+    }
+
+    // MARK: - Muse Audit Regression Tests (2026-12-29)
+
+    func testLRTDirectionAwareETAMatching() throws {
+        let stopA = BusStop(stopId: "280", busOperator: .lrt, nameEN: "Town Centre", nameTC: "市中心", latitude: 22.39136, longitude: 113.97489)
+        let stopB = BusStop(stopId: "100", busOperator: .lrt, nameEN: "Siu Hong", nameTC: "兆康", latitude: 22.4119, longitude: 113.97822)
+
+        let lrt505Dir1 = TripLeg(
+            id: "lrt-505-1", busOperator: .lrt, routeCode: "505", displayRouteName: "505",
+            boardingStop: stopA, alightingStop: stopB, stopCount: 4, estimatedRideMinutes: 10, direction: "1"
+        )
+        let toSiuHong = BusETA(id: "e1", busOperator: .lrt, route: "505", direction: "P1", destinationEN: "Siu Hong", destinationTC: "兆康", etaDate: Date().addingTimeInterval(180), remarksEN: "", remarksTC: "", etaSequence: 1)
+        let toSamShing = BusETA(id: "e2", busOperator: .lrt, route: "505", direction: "P2", destinationEN: "Sam Shing", destinationTC: "三聖", etaDate: Date().addingTimeInterval(120), remarksEN: "", remarksTC: "", etaSequence: 1)
+        XCTAssertTrue(TripPlannerService.matchesLegDirection(eta: toSiuHong, leg: lrt505Dir1))
+        XCTAssertFalse(TripPlannerService.matchesLegDirection(eta: toSamShing, leg: lrt505Dir1), "Wrong-direction LRT 505 train must be rejected")
+
+        let lrt751Dir1 = TripLeg(
+            id: "lrt-751-1", busOperator: .lrt, routeCode: "751", displayRouteName: "751",
+            boardingStop: stopA, alightingStop: stopB, stopCount: 4, estimatedRideMinutes: 10, direction: "1"
+        )
+        let toTinYat = BusETA(id: "e3", busOperator: .lrt, route: "751", direction: "P1", destinationEN: "Tin Yat", destinationTC: "天逸", etaDate: Date().addingTimeInterval(180), remarksEN: "", remarksTC: "", etaSequence: 1)
+        let toYauOi = BusETA(id: "e4", busOperator: .lrt, route: "751", direction: "P2", destinationEN: "Yau Oi", destinationTC: "友愛", etaDate: Date().addingTimeInterval(120), remarksEN: "", remarksTC: "", etaSequence: 1)
+        XCTAssertTrue(TripPlannerService.matchesLegDirection(eta: toTinYat, leg: lrt751Dir1))
+        XCTAssertFalse(TripPlannerService.matchesLegDirection(eta: toYauOi, leg: lrt751Dir1), "Wrong-direction LRT 751 train must be rejected")
+
+        let lrt705Circular = TripLeg(
+            id: "lrt-705-1", busOperator: .lrt, routeCode: "705", displayRouteName: "705",
+            boardingStop: stopA, alightingStop: stopB, stopCount: 4, estimatedRideMinutes: 10, direction: "1"
+        )
+        let loopTrain = BusETA(id: "e5", busOperator: .lrt, route: "705", direction: "P1", destinationEN: "Tin Wing", destinationTC: "天榮", etaDate: Date().addingTimeInterval(180), remarksEN: "", remarksTC: "", etaSequence: 1)
+        XCTAssertTrue(TripPlannerService.matchesLegDirection(eta: loopTrain, leg: lrt705Circular))
+
+        let unknownDir = TripLeg(
+            id: "lrt-unk", busOperator: .lrt, routeCode: "505", displayRouteName: "505",
+            boardingStop: stopA, alightingStop: stopB, stopCount: 4, estimatedRideMinutes: 10, direction: ""
+        )
+        XCTAssertFalse(TripPlannerService.matchesLegDirection(eta: toSiuHong, leg: unknownDir), "Unknown LRT direction must never blindly match")
+
+        let mtrNoDir = BusETA(id: "m0", busOperator: .mtr, route: "TWL", direction: "", destinationEN: "Tsuen Wan", destinationTC: "荃灣", etaDate: Date().addingTimeInterval(180), remarksEN: "", remarksTC: "", etaSequence: 1)
+        let mtrLeg = TripLeg(id: "ml", busOperator: .mtr, routeCode: "TWL", displayRouteName: "TWL", boardingStop: BusStop(stopId: "TST", busOperator: .mtr, nameEN: "TST", nameTC: "尖沙咀", latitude: 22.2976, longitude: 114.1722), alightingStop: BusStop(stopId: "MOK", busOperator: .mtr, nameEN: "MOK", nameTC: "旺角", latitude: 22.3193, longitude: 114.1694), stopCount: 3, estimatedRideMinutes: 6, direction: "UP")
+        XCTAssertFalse(TripPlannerService.matchesLegDirection(eta: mtrNoDir, leg: mtrLeg), "MTR ETA with empty direction must not match")
+    }
+
+    @MainActor
+    func testRouteMetadataNoWrongDirectionFallback() async throws {
+        let vm = BusMapViewModel()
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("HKBusMetaTest-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        // Load bundled routes via fresh BusMapViewModel backed by isolated cache
+        let cache = StopCacheService(cacheDirectory: tempDir)
+        let vmIsolated = BusMapViewModel(cacheService: cache)
+        await vmIsolated.loadStops()
+
+        let wrongDir = BusETA(
+            id: "wrong", busOperator: .kmb, route: "1A", direction: "X",
+            destinationEN: "NONEXISTENT TERMINUS XYZ", destinationTC: "不存在總站",
+            etaDate: Date().addingTimeInterval(180), remarksEN: "", remarksTC: "", etaSequence: 1
+        )
+        XCTAssertNil(vmIsolated.routeMetadata(for: wrongDir), "Multi-direction route must not fall back to list.first on mismatch")
+
+        let tcOnlyMatch = BusETA(
+            id: "tc", busOperator: .kmb, route: "1A", direction: "",
+            destinationEN: "", destinationTC: "尖沙咀碼頭",
+            etaDate: Date().addingTimeInterval(180), remarksEN: "", remarksTC: "", etaSequence: 1
+        )
+        let resolved = try XCTUnwrap(vmIsolated.routeMetadata(for: tcOnlyMatch))
+        XCTAssertTrue(resolved.destTC.contains("尖沙咀碼頭"))
+        _ = vm
+    }
+
+    func testTramAndFerryEstimatedFlagsAndHeadwayLabels() throws {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "Asia/Hong_Kong")!
+        let noon = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 12, day: 29, hour: 12, minute: 0)))
+
+        let tram = try XCTUnwrap(TramDirectory.scheduledETAs(forStopId: "PFS", referenceDate: noon).first)
+        XCTAssertTrue(tram.isEstimated)
+        XCTAssertTrue(tram.remarksEN.contains("Estimated"))
+        XCTAssertTrue(tram.remarksTC.contains("預計"))
+        XCTAssertTrue(tram.formattedCountdown(from: noon).contains("~") || tram.formattedCountdown(from: noon).contains("約"))
+
+        let star = try XCTUnwrap(FerryDirectory.scheduledETAs(forPierId: "SF_CEN", referenceDate: noon).first)
+        XCTAssertTrue(star.isEstimated)
+        XCTAssertTrue(star.remarksEN.contains("Estimated headway"))
+        XCTAssertTrue(star.remarksTC.contains("預計班距"))
+        XCTAssertTrue(star.formattedCountdown(from: noon).contains("~") || star.formattedCountdown(from: noon).contains("約"))
+    }
+
+    func testVersionedGraphAndStopIndexCacheRoundTrip() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("HKBusGraphCacheTest-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let freshCache = StopCacheService(cacheDirectory: tempDir, ttl: 86_400)
+        await freshCache.saveRouteStopsGraph(["KMB:1A:O:1": ["KMB:A", "KMB:B"]])
+        await freshCache.saveStopRoutesIndex(["KMB:A": ["KMB:1A:O:1"]])
+        await freshCache.saveGMBRouteMeta(["100:1": GMBRouteMeta(routeId: 100, routeCode: "1", destEN: "Central", destTC: "中環", routeSeq: 1)])
+
+        let loadedGraph = await freshCache.loadRouteStopsGraphWithMeta()
+        XCTAssertEqual(loadedGraph.graph["KMB:1A:O:1"], ["KMB:A", "KMB:B"])
+        XCTAssertTrue(loadedGraph.isFresh)
+
+        let loadedIndex = await freshCache.loadStopRoutesIndexWithMeta()
+        XCTAssertEqual(loadedIndex.index["KMB:A"], ["KMB:1A:O:1"])
+        XCTAssertTrue(loadedIndex.isFresh)
+
+        let loadedMeta = await freshCache.loadGMBRouteMetaWithMeta()
+        XCTAssertEqual(loadedMeta?.meta["100:1"]?.routeCode, "1")
+        XCTAssertEqual(loadedMeta?.isFresh, true)
+
+        let expiredCache = StopCacheService(cacheDirectory: tempDir, ttl: -1)
+        let expiredGraph = await expiredCache.loadRouteStopsGraphWithMeta()
+        let expiredIndex = await expiredCache.loadStopRoutesIndexWithMeta()
+        let expiredMeta = await expiredCache.loadGMBRouteMetaWithMeta()
+        XCTAssertFalse(expiredGraph.isFresh)
+        XCTAssertFalse(expiredIndex.isFresh)
+        XCTAssertEqual(expiredMeta?.isFresh, false)
+    }
+
+    func testNLBPublicHolidayCalendar() throws {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "Asia/Hong_Kong")!
+        let jan1 = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 1, day: 1, hour: 10)))
+        let oct1 = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 10, day: 1, hour: 10)))
+        let xmas = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 12, day: 25, hour: 10)))
+        let sunday = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 12, day: 27, hour: 10)))
+        let normalWed = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 12, day: 30, hour: 10)))
+
+        XCTAssertTrue(HKPublicHolidayCalendar.isPublicHolidayOrSunday(jan1))
+        XCTAssertTrue(HKPublicHolidayCalendar.isPublicHolidayOrSunday(oct1))
+        XCTAssertTrue(HKPublicHolidayCalendar.isPublicHolidayOrSunday(xmas))
+        XCTAssertTrue(HKPublicHolidayCalendar.isPublicHolidayOrSunday(sunday))
+        XCTAssertFalse(HKPublicHolidayCalendar.isPublicHolidayOrSunday(normalWed))
+    }
+
+    func testAppGroupMigrationHelper() throws {
+        let suiteName = "HKBusMigrateTest-\(UUID().uuidString)"
+        let target = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        let testKey = "hkbus.test.migration.\(UUID().uuidString)"
+        defer {
+            target.removePersistentDomain(forName: suiteName)
+            UserDefaults.standard.removeObject(forKey: testKey)
+        }
+
+        UserDefaults.standard.set(["MTR:CEN"], forKey: testKey)
+        SharedWidgetStore.migrateFromStandardIfNeeded(keys: [testKey], to: target)
+        XCTAssertEqual(target.stringArray(forKey: testKey), ["MTR:CEN"])
+    }
+
+    func testTripFareEstimatedLabelFormatting() throws {
+        let stop = BusStop(stopId: "CEN", busOperator: .mtr, nameEN: "Central", nameTC: "中環", latitude: 22.2819, longitude: 114.1583)
+        let leg = TripLeg(
+            id: "l1", busOperator: .mtr, routeCode: "TWL", displayRouteName: "TWL",
+            boardingStop: stop, alightingStop: stop, stopCount: 2, estimatedRideMinutes: 5, estimatedFareHKD: 12.5
+        )
+        let itin = TripItinerary(
+            id: "i1", originCoordinate: stop.coordinate, destinationCoordinate: stop.coordinate, destinationName: "Test",
+            legs: [leg], initialWalkMeters: 0, initialWalkMinutes: 0, transferWalkMeters: [], finalWalkMeters: 0, finalWalkMinutes: 0,
+            totalMinutes: 5, totalEstimatedFareHKD: 12.5, verificationBadges: [], isLiveVerified: false
+        )
+        XCTAssertEqual(leg.formattedFare, "~$12.5")
+        let total = try XCTUnwrap(itin.formattedTotalFare)
+        XCTAssertTrue(total.contains("~") || total.contains("約"))
     }
 }

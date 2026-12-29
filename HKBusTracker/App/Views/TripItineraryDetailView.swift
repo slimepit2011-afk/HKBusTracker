@@ -6,6 +6,7 @@ import SwiftUI
 /// Displays total time, estimated Octopus fare, expandable intermediate stops, and alighting alert preference (`Off | 1 | 2 | 3 stops`).
 struct TripItineraryDetailView: View {
     let itinerary: TripItinerary
+    var locationManager: LocationManager? = nil
     var isAlreadyNavigating: Bool
     var onSelectStop: (BusStop) -> Void
     var onSelectAndNavigate: (Int) -> Void
@@ -28,6 +29,7 @@ struct TripItineraryDetailView: View {
                     .font(.subheadline.weight(.semibold))
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(LocalizationHelper.text(en: "Back to all routes", tc: "返回路線列表"))
 
                 Spacer()
 
@@ -87,6 +89,33 @@ struct TripItineraryDetailView: View {
 
             Divider()
 
+            // Background location rationale banner on iOS when user only granted When-In-Use
+            #if os(iOS)
+            if let locationManager, locationManager.needsAlwaysUpgradeForBackgroundNav && !itinerary.legs.isEmpty {
+                HStack(spacing: 8) {
+                    Image(systemName: "location.circle.fill")
+                        .foregroundStyle(.blue)
+                    Text(
+                        LocalizationHelper.text(
+                            en: "Allow \"Always\" location so voice guidance & alighting alerts work when locked.",
+                            tc: "允許「永遠」定位，讓鎖定畫面期間語音導航及落車提示持續運作。"
+                        )
+                    )
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    Spacer(minLength: 4)
+                    Button(LocalizationHelper.text(en: "Enable", tc: "啟用")) {
+                        locationManager.requestAlwaysAuthorizationForNavigation()
+                    }
+                    .font(.caption2.bold())
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                }
+                .padding(.horizontal, 14)
+                .padding(.top, 8)
+            }
+            #endif
+
             // Alighting alert selector (Off | 1 stop [default] | 2 stops | 3 stops)
             if !itinerary.legs.isEmpty {
                 HStack(spacing: 8) {
@@ -104,6 +133,7 @@ struct TripItineraryDetailView: View {
                         Text(LocalizationHelper.text(en: "3 stops", tc: "前3站")).tag(3)
                     }
                     .pickerStyle(.segmented)
+                    .accessibilityLabel(LocalizationHelper.text(en: "Alighting alert before drop off", tc: "落車提示站數"))
                 }
                 .padding(.horizontal, 14)
                 .padding(.top, 10)
@@ -119,6 +149,7 @@ struct TripItineraryDetailView: View {
                         .padding(.vertical, 9)
                 }
                 .buttonStyle(.bordered)
+                .accessibilityLabel(LocalizationHelper.text(en: "Switch route", tc: "切換其他路線"))
 
                 Button {
                     onSelectAndNavigate(alertStopsBeforeAlighting)
@@ -134,6 +165,11 @@ struct TripItineraryDetailView: View {
                     .padding(.vertical, 9)
                 }
                 .buttonStyle(.borderedProminent)
+                .accessibilityLabel(
+                    isAlreadyNavigating
+                        ? LocalizationHelper.text(en: "Switch route and start navigation", tc: "切換路線並開始導航")
+                        : LocalizationHelper.text(en: "Select route and start navigation", tc: "選擇此路線並開始導航")
+                )
             }
             .padding(14)
         }

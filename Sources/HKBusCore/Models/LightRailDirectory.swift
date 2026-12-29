@@ -89,6 +89,41 @@ public enum LightRailDirectory {
         uniqueKeysWithValues: stations.map { ($0.stationId, $0) }
     )
 
+    /// Returns `true` for circular Light Rail routes (705 & 706 Tin Shui Wai loops).
+    public static func isCircular(route: String) -> Bool {
+        route == "705" || route == "706"
+    }
+
+    /// Official termini for all 22 LRT route + direction variants (`"route:dir"` -> EN/TC destination).
+    public static let terminiByRouteAndDirection: [String: (en: String, tc: String)] = [
+        "505:1": ("Siu Hong", "兆康"),
+        "505:2": ("Sam Shing", "三聖"),
+        "507:1": ("Tin King", "田景"),
+        "507:2": ("Tuen Mun Ferry Pier", "屯門碼頭"),
+        "610:1": ("Yuen Long", "元朗"),
+        "610:2": ("Tuen Mun Ferry Pier", "屯門碼頭"),
+        "614:1": ("Yuen Long", "元朗"),
+        "614:2": ("Tuen Mun Ferry Pier", "屯門碼頭"),
+        "614P:1": ("Siu Hong", "兆康"),
+        "614P:2": ("Tuen Mun Ferry Pier", "屯門碼頭"),
+        "615:1": ("Yuen Long", "元朗"),
+        "615:2": ("Tuen Mun Ferry Pier", "屯門碼頭"),
+        "615P:1": ("Siu Hong", "兆康"),
+        "615P:2": ("Tuen Mun Ferry Pier", "屯門碼頭"),
+        "705:1": ("Tin Wing", "天榮"),
+        "705:2": ("Tin Shui Wai", "天水圍"),
+        "706:1": ("Tin Wing", "天榮"),
+        "706:2": ("Tin Shui Wai", "天水圍"),
+        "751:1": ("Tin Yat", "天逸"),
+        "751:2": ("Yau Oi", "友愛"),
+        "761P:1": ("Yuen Long", "元朗"),
+        "761P:2": ("Tin Yat", "天逸")
+    ]
+
+    public static func terminus(route: String, direction: String) -> (en: String, tc: String)? {
+        terminiByRouteAndDirection["\(route):\(direction)"]
+    }
+
     public static var busStops: [BusStop] {
         stations.map {
             BusStop(

@@ -7,7 +7,7 @@ import SwiftUI
 /// featuring 1-tap `Home / Work` commute cards, `Recent Places`, `Rain-Smart` sheltered routing,
 /// 4-way sorting (`Fastest`, `Least Walk`, `Fewest Transfers`, `Cheapest`), and Octopus fare estimates.
 struct TripPlannerView: View {
-    private enum SaveSlotMode {
+    enum SaveSlotMode: Equatable {
         case none
         case settingHome
         case settingWork
@@ -16,6 +16,7 @@ struct TripPlannerView: View {
     @ObservedObject var viewModel: BusMapViewModel
     @ObservedObject var locationManager: LocationManager
     @Binding var pendingCommuteTarget: SavedCommutePlace?
+    @Binding var pendingSetupSlot: SaveSlotMode
 
     @ObservedObject private var planner = TripPlannerService.shared
     @ObservedObject private var nav = TripNavigationManager.shared
@@ -83,6 +84,7 @@ struct TripPlannerView: View {
                             .foregroundStyle(.secondary)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel(LocalizationHelper.text(en: "Clear destination", tc: "清除目的地"))
                 }
             }
             .padding(10)
@@ -141,6 +143,7 @@ struct TripPlannerView: View {
             } else if let inspected = inspectedItinerary {
                 TripItineraryDetailView(
                     itinerary: inspected,
+                    locationManager: locationManager,
                     isAlreadyNavigating: nav.isNavigating,
                     onSelectStop: onSelectStop,
                     onSelectAndNavigate: { alertStops in
@@ -167,9 +170,19 @@ struct TripPlannerView: View {
         .onChange(of: pendingCommuteTarget) { _, _ in
             consumePendingCommuteTarget()
         }
+        .onChange(of: pendingSetupSlot) { _, newSlot in
+            if newSlot != .none {
+                saveSlotMode = newSlot
+                pendingSetupSlot = .none
+            }
+        }
     }
 
     private func consumePendingCommuteTarget() {
+        if pendingSetupSlot != .none {
+            saveSlotMode = pendingSetupSlot
+            pendingSetupSlot = .none
+        }
         guard let target = pendingCommuteTarget else { return }
         pendingCommuteTarget = nil
         planDirectly(to: target.name, subtitle: target.subtitle, coordinate: target.coordinate)
@@ -421,6 +434,7 @@ struct TripPlannerView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(saved.map { "\(title): \($0.name)" } ?? LocalizationHelper.text(en: "Set \(title)", tc: "設定\(title)"))
 
             if saved != nil {
                 Button {
@@ -431,6 +445,7 @@ struct TripPlannerView: View {
                         .foregroundStyle(.tertiary)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(LocalizationHelper.text(en: "Clear \(title)", tc: "清除\(title)"))
             }
         }
         .padding(9)
@@ -482,6 +497,9 @@ struct TripPlannerView: View {
             .transitCard(highlighted: planner.preferSheltered, accent: .cyan)
         }
         .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(LocalizationHelper.text(en: "Rain-Smart sheltered routing", tc: "避雨遮蔭優先路線"))
+        .accessibilityValue(planner.preferSheltered ? LocalizationHelper.text(en: "On", tc: "開啟") : LocalizationHelper.text(en: "Off", tc: "關閉"))
     }
 
     private func selectCompletion(_ completion: MKLocalSearchCompletion) {
@@ -551,6 +569,8 @@ struct TripPlannerView: View {
                                 .foregroundStyle(selected ? .white : .primary)
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel(LocalizationHelper.text(en: "Sort by \(opt.localizedTitle)", tc: "排序：\(opt.localizedTitle)"))
+                        .accessibilityAddTraits(selected ? .isSelected : [])
                     }
 
                     Button {
@@ -570,6 +590,8 @@ struct TripPlannerView: View {
                         .foregroundStyle(planner.preferSheltered ? .black : .primary)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel(LocalizationHelper.text(en: "Rain-Smart sheltered routing", tc: "避雨遮蔭優先"))
+                    .accessibilityValue(planner.preferSheltered ? LocalizationHelper.text(en: "On", tc: "開啟") : LocalizationHelper.text(en: "Off", tc: "關閉"))
 
                     if let name = selectedDestinationName, let coord = selectedDestinationCoord {
                         Menu {
@@ -718,6 +740,12 @@ private struct ItineraryCardView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
+                .accessibilityLabel(
+                    LocalizationHelper.text(
+                        en: "Start navigation for \(itinerary.summaryChain), \(itinerary.totalMinutes) minutes",
+                        tc: "開始導航：\(itinerary.summaryChain)，約 \(itinerary.totalMinutes) 分鐘"
+                    )
+                )
             }
 
             // Route chain pills

@@ -113,7 +113,7 @@ struct BusLiveActivityWidget: Widget {
                         }
                         Spacer()
                         Text("Refreshed \(context.state.lastRefreshedAt.formatted(date: .omitted, time: .shortened))")
-                            .font(.system(size: 9))
+                            .font(.caption2)
                             .foregroundStyle(.white.opacity(0.45))
                     }
                 }
@@ -121,6 +121,13 @@ struct BusLiveActivityWidget: Widget {
             .padding()
             .activityBackgroundTint(.black.opacity(0.88))
             .activitySystemActionForegroundColor(.white)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel({
+                if context.state.isNavigationMode, let rem = context.state.stopsRemaining {
+                    return "\(context.attributes.operatorName) \(context.attributes.route), \(rem) stops left to \(context.state.alightingStopName ?? context.attributes.destination)"
+                }
+                return "\(context.attributes.operatorName) \(context.attributes.route) from \(context.attributes.stopName) to \(context.attributes.destination), arriving at \(context.state.etaDate.formatted(date: .omitted, time: .shortened))"
+            }())
         } dynamicIsland: { context in
             let brandColor = Self.brandColor(operatorRaw: context.attributes.operatorRaw, route: context.attributes.route)
 

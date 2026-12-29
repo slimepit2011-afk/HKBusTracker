@@ -629,7 +629,9 @@ public final class TripPlannerService: NSObject, ObservableObject, MKLocalSearch
                         nextDepartureDate: nil,
                         serviceHours: routeMeta?.formattedServiceHours,
                         estimatedFareHKD: legFare,
-                        direction: expectedDir
+                        direction: expectedDir,
+                        terminusEN: routeMeta?.destEN ?? "",
+                        terminusTC: routeMeta?.destTC ?? ""
                     )
 
                     var newUsed = boardInfo.state.usedRouteCodes
@@ -1330,7 +1332,9 @@ public final class TripPlannerService: NSObject, ObservableObject, MKLocalSearch
             return false
         }
 
-        if leg.busOperator == .mtr {
+        switch leg.busOperator {
+        case .mtr:
+            guard !eta.direction.isEmpty else { return false }
             let expectedUp = MTRExitAndCarriageDirectory.determineIsMovingUp(
                 lineCode: leg.routeCode,
                 from: leg.boardingStop.stopId,
@@ -1338,17 +1342,53 @@ public final class TripPlannerService: NSObject, ObservableObject, MKLocalSearch
             )
             let expectedDir = expectedUp ? "UP" : "DOWN"
             return eta.direction.uppercased() == expectedDir
-        }
 
-        if !leg.direction.isEmpty && !eta.direction.isEmpty {
-            let normLeg = leg.direction.uppercased().prefix(1)
-            let normETA = eta.direction.uppercased().prefix(1)
-            if normLeg == normETA { return true }
-            if (normLeg == "O" || normLeg == "I") && (normETA == "O" || normETA == "I") {
-                return false
+        case .lrt:
+            if LightRailDirectory.isCircular(route: leg.routeCode) {
+                return !eta.destinationEN.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    || !eta.destinationTC.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             }
+            let expected: (en: String, tc: String)?
+            if !leg.terminusEN.isEmpty || !leg.terminusTC.isEmpty {
+                expected = (leg.terminusEN, leg.terminusTC)
+            } else {
+                expected = LightRailDirectory.terminus(route: leg.routeCode, direction: leg.direction)
+            }
+            guard let expected else { return false }
+
+            let normalize: (String) -> String = { raw in
+                raw.lowercased()
+                    .replacingOccurrences(of: "(circular)", with: "")
+                    .replacingOccurrences(of: "(循環線)", with: "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            let expEN = normalize(expected.en)
+            let expTC = normalize(expected.tc)
+            let etaEN = normalize(eta.destinationEN)
+            let etaTC = normalize(eta.destinationTC)
+
+            let enMatch = !expEN.isEmpty && !etaEN.isEmpty && (etaEN.contains(expEN) || expEN.contains(etaEN))
+            let tcMatch = !expTC.isEmpty && !etaTC.isEmpty && (etaTC.contains(expTC) || expTC.contains(etaTC))
+            return enMatch || tcMatch
+
+        case .gmb, .nlb:
+            if !leg.direction.isEmpty && !eta.direction.isEmpty {
+                return leg.direction.caseInsensitiveCompare(eta.direction) == .orderedSame
+            }
+            return true
+
+        case .kmb, .citybus, .tram, .ferry:
+            if !leg.direction.isEmpty && !eta.direction.isEmpty {
+                let norm: (String) -> String = { raw in
+                    let up = raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+                    if up == "O" || up == "OUTBOUND" { return "O" }
+                    if up == "I" || up == "INBOUND" { return "I" }
+                    return up
+                }
+                return norm(leg.direction) == norm(eta.direction)
+            }
+            return true
         }
-        return true
     }
 
     private func verifyAndEnrichItinerary(_ itinerary: TripItinerary, routesById: [String: BusRoute]) async -> TripItinerary {

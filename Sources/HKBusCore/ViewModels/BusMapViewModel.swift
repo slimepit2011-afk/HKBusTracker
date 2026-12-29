@@ -17,8 +17,29 @@ public final class BusMapViewModel: ObservableObject {
     @Published public private(set) var isLoadingStops: Bool = false
     @Published public private(set) var stopLoadError: String?
 
-    @Published public var searchText: String = ""
+    @Published public var searchText: String = "" {
+        didSet {
+            guard searchText != oldValue else { return }
+            searchDebounceTask?.cancel()
+            let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty {
+                debouncedSearchText = ""
+                cachedStopSearchKey = ""
+                cachedRouteSearchKey = ""
+                return
+            }
+            let current = searchText
+            searchDebounceTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 150_000_000)
+                guard !Task.isCancelled, let self else { return }
+                self.debouncedSearchText = current
+            }
+        }
+    }
+    @Published public private(set) var debouncedSearchText: String = ""
     @Published public var selectedOperatorFilter: BusOperator? = nil
+    @Published public private(set) var isRefreshingTransitDatabase: Bool = false
+    @Published public private(set) var lastTransitDatabaseRefresh: Date?
 
     @Published public var selectedStop: BusStop?
     @Published public var selectedRoute: BusRoute?
@@ -68,11 +89,19 @@ public final class BusMapViewModel: ObservableObject {
     public private(set) var routesById: [String: BusRoute] = [:]
     private var routesByOpAndCode: [String: [BusRoute]] = [:]
     private var stopRoutesIndex: [String: [String]] = [:]
+    private var baseRouteStopsGraph: [String: [String]] = [:]
     public private(set) var routeStopsGraph: [String: [String]] = [:]
     private var roadSnapTask: Task<Void, Never>?
+    private var weeklyCrawlTask: Task<Void, Never>?
+    private let lastHeavyCrawlDefaultsKey = "hkbus.lastHeavyCrawlAt"
 
     private var regionDebounceTask: Task<Void, Never>?
+    private var searchDebounceTask: Task<Void, Never>?
     private var etaRefreshTask: Task<Void, Never>?
+    private var cachedStopSearchKey: String = ""
+    private var cachedStopSearchResults: [BusStop] = []
+    private var cachedRouteSearchKey: String = ""
+    private var cachedRouteSearchResults: [BusRoute] = []
     private var cachedNearestAnchor: CLLocation?
     private var cachedNearestCount: Int = -1
     private var cachedNearestFilter: BusOperator?
@@ -111,10 +140,16 @@ public final class BusMapViewModel: ObservableObject {
 
     // MARK: - Computed Search & Nearby Lists
 
-    /// Routes matching `searchText` (searches route code, origin, and destination in EN/TC).
+    /// Routes matching `debouncedSearchText` (searches route code, origin, and destination in EN/TC).
     public var routeSearchResults: [BusRoute] {
-        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let query = debouncedSearchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !query.isEmpty else { return [] }
+
+        let filterKey = selectedOperatorFilter?.rawValue ?? "ALL"
+        let cacheKey = "\(query)|\(filterKey)|\(allRoutes.count)"
+        if cacheKey == cachedRouteSearchKey {
+            return cachedRouteSearchResults
+        }
 
         let pool = selectedOperatorFilter == nil
             ? allRoutes
@@ -140,22 +175,33 @@ public final class BusMapViewModel: ObservableObject {
             }
             return lhs.routeCode.localizedStandardCompare(rhs.routeCode) == .orderedAscending
         }
-        return Array(sorted.prefix(45))
+        let limited = Array(sorted.prefix(45))
+        cachedRouteSearchKey = cacheKey
+        cachedRouteSearchResults = limited
+        return limited
     }
 
-    /// Stops matching `searchText`, ranked by exact/prefix match and proximity to the user or map center.
+    /// Stops matching `debouncedSearchText`, ranked by exact/prefix match and proximity to the user or map center.
     public var searchResults: [BusStop] {
         searchStops(near: nil)
     }
 
-    public func searchStops(near referenceLocation: CLLocation?) -> [BusStop] {
-        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    public func searchStops(query explicitQuery: String? = nil, near referenceLocation: CLLocation?) -> [BusStop] {
+        let query = (explicitQuery ?? debouncedSearchText).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !query.isEmpty else { return [] }
 
         let anchor = referenceLocation ?? CLLocation(
             latitude: currentRegion.center.latitude,
             longitude: currentRegion.center.longitude
         )
+
+        let filterKey = selectedOperatorFilter?.rawValue ?? "ALL"
+        let latBucket = Int((anchor.coordinate.latitude * 200).rounded())
+        let lonBucket = Int((anchor.coordinate.longitude * 200).rounded())
+        let cacheKey = "\(query)|\(filterKey)|\(allStops.count)|\(latBucket):\(lonBucket)"
+        if cacheKey == cachedStopSearchKey {
+            return cachedStopSearchResults
+        }
 
         let pool = filteredPool()
         let matches = pool.filter { stop in
@@ -171,7 +217,10 @@ public final class BusMapViewModel: ObservableObject {
             if lRail != rRail && query.count >= 2 { return lRail }
             return anchor.distance(from: lhs.location) < anchor.distance(from: rhs.location)
         }
-        return Array(ranked.prefix(60))
+        let limited = Array(ranked.prefix(60))
+        cachedStopSearchKey = cacheKey
+        cachedStopSearchResults = limited
+        return limited
     }
 
     /// Top 25 nearest stops relative to `referenceLocation` using expanding concentric spatial grid rings.
@@ -233,17 +282,43 @@ public final class BusMapViewModel: ObservableObject {
     }
 
     /// Resolves full `BusRoute` metadata (fare, service hours, route polyline) for a live `BusETA` row.
+    /// Never falls back to an opposite-direction route when multiple variants exist.
     public func routeMetadata(for eta: BusETA) -> BusRoute? {
         let key = "\(eta.busOperator.rawValue):\(eta.route)"
         guard let list = routesByOpAndCode[key], !list.isEmpty else { return nil }
-        if let exactDir = list.first(where: { $0.direction.caseInsensitiveCompare(eta.direction) == .orderedSame }) {
-            return exactDir
+
+        let normDir: (String) -> String = { raw in
+            let up = raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+            if up == "O" || up == "OUTBOUND" { return "O" }
+            if up == "I" || up == "INBOUND" { return "I" }
+            return up
         }
-        let dest = eta.destinationEN.lowercased()
-        if !dest.isEmpty, let byDest = list.first(where: { $0.destEN.lowercased().contains(dest) || dest.contains($0.destEN.lowercased()) }) {
-            return byDest
+
+        // 1. Exact normalized direction match (skip for LRT where ETA dir is platform "P1", not "1"/"2")
+        if eta.busOperator != .lrt && !eta.direction.isEmpty {
+            let targetDir = normDir(eta.direction)
+            if let exactDir = list.first(where: { normDir($0.direction) == targetDir }) {
+                return exactDir
+            }
         }
-        return list.first
+
+        // 2. Destination match in English OR Traditional Chinese
+        let destEN = eta.destinationEN.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let destTC = eta.destinationTC.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if !destEN.isEmpty || !destTC.isEmpty {
+            if let byDest = list.first(where: { route in
+                let rEN = route.destEN.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                let rTC = route.destTC.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                let enHit = !destEN.isEmpty && !rEN.isEmpty && (rEN.contains(destEN) || destEN.contains(rEN))
+                let tcHit = !destTC.isEmpty && !rTC.isEmpty && (rTC.contains(destTC) || destTC.contains(rTC))
+                return enHit || tcHit
+            }) {
+                return byDest
+            }
+        }
+
+        // 3. Only return the sole variant when unambiguous; never guess wrong direction on multi-variant routes
+        return list.count == 1 ? list.first : nil
     }
 
     // MARK: - Stop Loading & Cache
@@ -271,13 +346,16 @@ public final class BusMapViewModel: ObservableObject {
                 nlbRouteStopsGraph = nlbMeta.bundle.routeStopsGraph
                 await apiService.setNLBMetadata(routes: nlbMeta.bundle.routes, stopRouteIds: nlbMeta.bundle.stopRouteIds)
             }
-            stopRoutesIndex = await cacheService.loadStopRoutesIndex()
-            let baseGraph = await cacheService.loadRouteStopsGraph()
-            routeStopsGraph = mergeAllRouteGraphs(base: baseGraph)
+            let indexMeta = await cacheService.loadStopRoutesIndexWithMeta()
+            stopRoutesIndex = indexMeta.index
+            let graphMeta = await cacheService.loadRouteStopsGraphWithMeta()
+            baseRouteStopsGraph = graphMeta.graph
+            routeStopsGraph = mergeAllRouteGraphs(base: baseRouteStopsGraph)
             if let cachedRoutes = await cacheService.loadRoutes() {
                 busRoutes = cachedRoutes.routes
                 rebuildRoutesIndex()
             }
+            lastTransitDatabaseRefresh = await cacheService.lastDatabaseRefreshDate()
         }
 
         if !kmbStops.isEmpty || !citybusStops.isEmpty {
@@ -292,7 +370,86 @@ public final class BusMapViewModel: ObservableObject {
         async let routesLoad: Void = loadBusRoutes(forceRefresh: forceRefresh)
         _ = await (kmbLoad, ctbLoad, gmbLoad, nlbLoad, routesLoad)
 
+        lastTransitDatabaseRefresh = await cacheService.lastDatabaseRefreshDate() ?? Date()
         isLoadingStops = false
+
+        if !forceRefresh {
+            await scheduleWeeklyHeavyCrawlIfNeeded()
+        }
+    }
+
+    /// Manually refreshes ALL transit operators (including CTB/GMB stops, routes, graph, and stop-route index).
+    public func refreshFullTransitDatabase() async {
+        guard !isRefreshingTransitDatabase else { return }
+        isRefreshingTransitDatabase = true
+        defer { isRefreshingTransitDatabase = false }
+        await loadStops(forceRefresh: true)
+        SharedWidgetStore.sharedDefaults.set(Date(), forKey: lastHeavyCrawlDefaultsKey)
+        lastTransitDatabaseRefresh = await cacheService.lastDatabaseRefreshDate() ?? Date()
+    }
+
+    private func scheduleWeeklyHeavyCrawlIfNeeded() async {
+        guard weeklyCrawlTask == nil else { return }
+        guard NetworkMonitor.shared.isConnected && !NetworkMonitor.shared.isExpensive else { return }
+
+        let defaults = SharedWidgetStore.sharedDefaults
+        if let lastDate = defaults.object(forKey: lastHeavyCrawlDefaultsKey) as? Date,
+           Date().timeIntervalSince(lastDate) < 7 * 86_400 {
+            return
+        }
+
+        let ctbFresh = await cacheService.loadStops(for: .citybus)?.isFresh ?? false
+        let gmbFresh = await cacheService.loadStops(for: .gmb)?.isFresh ?? false
+        guard !ctbFresh || !gmbFresh else { return }
+
+        weeklyCrawlTask = Task(priority: .utility) { [weak self] in
+            defer {
+                Task { @MainActor in self?.weeklyCrawlTask = nil }
+            }
+            guard let self else { return }
+            // Wait a few seconds so app launch remains snappy
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            guard !Task.isCancelled, NetworkMonitor.shared.isConnected, !NetworkMonitor.shared.isExpensive else { return }
+            if !ctbFresh {
+                await self.loadOperatorStops(.citybus, forceRefresh: true)
+            }
+            if !Task.isCancelled && !gmbFresh && NetworkMonitor.shared.isConnected && !NetworkMonitor.shared.isExpensive {
+                await self.loadOperatorStops(.gmb, forceRefresh: true)
+            }
+            if !Task.isCancelled {
+                SharedWidgetStore.sharedDefaults.set(Date(), forKey: self.lastHeavyCrawlDefaultsKey)
+                self.lastTransitDatabaseRefresh = await self.cacheService.lastDatabaseRefreshDate() ?? Date()
+            }
+        }
+    }
+
+    private func mergeGraphSlice(_ slice: [String: [String]], prefix: String) async {
+        guard !slice.isEmpty else { return }
+        let existingCount = baseRouteStopsGraph.keys.filter { $0.hasPrefix(prefix) }.count
+        if existingCount > 50 && slice.count < Int(Double(existingCount) * 0.70) {
+            return
+        }
+        var updated = baseRouteStopsGraph.filter { !$0.key.hasPrefix(prefix) }
+        for (k, v) in slice {
+            updated[k] = v
+        }
+        baseRouteStopsGraph = updated
+        routeStopsGraph = mergeAllRouteGraphs(base: baseRouteStopsGraph)
+        await cacheService.saveRouteStopsGraph(baseRouteStopsGraph)
+    }
+
+    private func mergeStopIndexSlice(_ slice: [String: [String]], prefix: String) async {
+        guard !slice.isEmpty else { return }
+        let existingCount = stopRoutesIndex.keys.filter { $0.hasPrefix(prefix) }.count
+        if existingCount > 100 && slice.count < Int(Double(existingCount) * 0.70) {
+            return
+        }
+        var updated = stopRoutesIndex.filter { !$0.key.hasPrefix(prefix) }
+        for (k, v) in slice {
+            updated[k] = v
+        }
+        stopRoutesIndex = updated
+        await cacheService.saveStopRoutesIndex(stopRoutesIndex)
     }
 
     private func mergeAllRouteGraphs(base: [String: [String]]) -> [String: [String]] {
@@ -304,9 +461,19 @@ public final class BusMapViewModel: ObservableObject {
     }
 
     private func loadBusRoutes(forceRefresh: Bool) async {
-        stopRoutesIndex = await cacheService.loadStopRoutesIndex()
-        let baseGraph = await cacheService.loadRouteStopsGraph()
-        routeStopsGraph = mergeAllRouteGraphs(base: baseGraph)
+        let indexMeta = await cacheService.loadStopRoutesIndexWithMeta()
+        stopRoutesIndex = indexMeta.index
+        let graphMeta = await cacheService.loadRouteStopsGraphWithMeta()
+        baseRouteStopsGraph = graphMeta.graph
+        routeStopsGraph = mergeAllRouteGraphs(base: baseRouteStopsGraph)
+
+        // Single-request KMB graph + stop-route index refresh whenever forced or stale
+        if forceRefresh || !graphMeta.isFresh || !indexMeta.isFresh {
+            if let kmbGraph = await apiService.fetchKMBRouteStopsGraph() {
+                await mergeGraphSlice(kmbGraph.graph, prefix: "KMB:")
+                await mergeStopIndexSlice(kmbGraph.stopIndex, prefix: "KMB:")
+            }
+        }
 
         if !forceRefresh, let cached = await cacheService.loadRoutes() {
             busRoutes = cached.routes
@@ -381,7 +548,12 @@ public final class BusMapViewModel: ObservableObject {
             case .kmb:
                 fresh = try await apiService.fetchKMBStops()
             case .citybus:
-                fresh = try await apiService.fetchCitybusStops()
+                let ctbData = try await apiService.fetchCitybusNetworkData()
+                fresh = ctbData.stops
+                if fresh.count >= Int(Double(max(0, citybusStops.count)) * 0.70) || citybusStops.count <= 100 {
+                    await mergeGraphSlice(ctbData.graph, prefix: "CTB:")
+                    await mergeStopIndexSlice(ctbData.stopIndex, prefix: "CTB:")
+                }
             case .gmb:
                 let result = try await apiService.fetchGMBStopsAndRoutes()
                 if result.stops.count < 1000 && !gmbStops.isEmpty {
@@ -389,8 +561,15 @@ public final class BusMapViewModel: ObservableObject {
                 }
                 fresh = result.stops
                 gmbRoutes = result.routes
+                let nonGMBRoutes = busRoutes.filter { $0.busOperator != .gmb }
+                if !result.routes.isEmpty {
+                    busRoutes = nonGMBRoutes + result.routes
+                    await cacheService.saveRoutes(busRoutes)
+                }
                 rebuildRoutesIndex()
                 await cacheService.saveGMBRouteMeta(result.meta)
+                await mergeGraphSlice(result.graph, prefix: "GMB:")
+                await mergeStopIndexSlice(result.stopIndex, prefix: "GMB:")
             case .nlb:
                 let result = try await apiService.fetchNLBStopsAndRoutes()
                 fresh = result.stops
@@ -816,6 +995,19 @@ public final class BusMapViewModel: ObservableObject {
                 etas = fallback
             }
         }
+    }
+
+    /// Refreshes the shared widget snapshot with live ETAs for the user's top favorite stop,
+    /// independent of whichever stop is currently open in the inspector.
+    public func refreshWidgetFavoriteETAs(favoriteIDs: Set<String>) async {
+        let favs = favoriteStops(matching: favoriteIDs)
+        SharedWidgetStore.shared.updateFavoriteStops(favs)
+        guard let primary = favs.first,
+              let fetched = try? await apiService.fetchETAs(for: primary),
+              !fetched.isEmpty else {
+            return
+        }
+        syncWidgetETAs(for: primary, etas: fetched)
     }
 
     private func syncWidgetETAs(for stop: BusStop, etas: [BusETA]) {

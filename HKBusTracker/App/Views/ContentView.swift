@@ -19,6 +19,9 @@ struct ContentView: View {
     @State private var bestCenteredAccuracy: CLLocationAccuracy = .greatestFiniteMagnitude
     @State private var activeSheetMode: SearchAndNearbyView.Mode?
     @State private var mapStyleOption: TransitMapStyleOption = .standard
+    #if os(macOS)
+    @State private var columnVisibility: NavigationSplitViewVisibility = .all
+    #endif
 
     var body: some View {
         Group {
@@ -72,6 +75,9 @@ struct ContentView: View {
         case .commuteHome, .commuteWork:
             #if os(iOS)
             activeSheetMode = .trip
+            #elseif os(macOS)
+            columnVisibility = .all
+            NSApp.activate(ignoringOtherApps: true)
             #endif
         }
     }
@@ -80,7 +86,7 @@ struct ContentView: View {
 
     #if os(macOS)
     private var macOSLayout: some View {
-        NavigationSplitView {
+        NavigationSplitView(columnVisibility: $columnVisibility) {
             SearchAndNearbyView(
                 viewModel: viewModel,
                 locationManager: locationManager,
@@ -196,6 +202,7 @@ struct ContentView: View {
                         .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel(LocalizationHelper.text(en: "Open times and stops", tc: "開啟班次及車站"))
 
                     Button {
                         activeSheetMode = .trip
@@ -212,6 +219,7 @@ struct ContentView: View {
                         .shadow(color: .black.opacity(0.16), radius: 6, y: 2)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel(LocalizationHelper.text(en: "Open trip planner", tc: "開啟路線規劃"))
 
                     Button {
                         languageSettings.toggle()
@@ -226,6 +234,7 @@ struct ContentView: View {
                             .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel(LocalizationHelper.text(en: "Switch language to Traditional Chinese", tc: "切換語言為英文"))
                 }
                 .padding(.horizontal, 12)
 
@@ -338,6 +347,8 @@ struct ContentView: View {
                         .foregroundStyle(selected ? .white : .primary)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(LocalizationHelper.text(en: "Map style: \(opt.title)", tc: "地圖樣式：\(opt.title)"))
+                .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
         .padding(4)
@@ -349,7 +360,7 @@ struct ContentView: View {
     private var statusBanner: some View {
         VStack(alignment: .leading, spacing: 6) {
             if navigationManager.isNavigating {
-                TripNavigationBannerView()
+                TripNavigationBannerView(locationManager: locationManager)
                     .frame(maxWidth: 430)
             }
             if !networkMonitor.isConnected {
@@ -365,6 +376,7 @@ struct ContentView: View {
                 .padding(.vertical, 6)
                 .background(.orange.opacity(0.92), in: Capsule())
                 .foregroundStyle(.white)
+                .accessibilityLabel(LocalizationHelper.text(en: "Offline mode, showing cached stops and schedules", tc: "離線模式，顯示已快取車站及路線"))
             }
             if let err = viewModel.stopLoadError {
                 Text(err)

@@ -51,6 +51,7 @@ struct SearchAndNearbyView: View {
     @State private var mode: Mode
     @State private var selectedSubTab: SubTab = .nearby
     @State private var pendingCommuteTarget: SavedCommutePlace?
+    @State private var pendingSetupSlot: TripPlannerView.SaveSlotMode = .none
 
     var onSelectStop: (BusStop) -> Void
     var onSelectRoute: (BusRoute) -> Void
@@ -96,7 +97,30 @@ struct SearchAndNearbyView: View {
                             .foregroundStyle(active ? .white : .primary)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel(item.title)
+                    .accessibilityAddTraits(active ? .isSelected : [])
                 }
+
+                Button {
+                    Task { await viewModel.refreshFullTransitDatabase() }
+                } label: {
+                    Group {
+                        if viewModel.isRefreshingTransitDatabase {
+                            ProgressView()
+                                .controlSize(.small)
+                        } else {
+                            Image(systemName: "arrow.triangle.2.circlepath")
+                                .font(.caption.bold())
+                        }
+                    }
+                    .frame(width: 28, height: 28)
+                    .background(Color.secondary.opacity(0.15), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .foregroundStyle(.primary)
+                }
+                .buttonStyle(.plain)
+                .disabled(viewModel.isRefreshingTransitDatabase)
+                .help(LocalizationHelper.text(en: "Refresh all transit stops & routes", tc: "更新全港車站及路線資料庫"))
+                .accessibilityLabel(LocalizationHelper.text(en: "Refresh transit database", tc: "更新全港車站及路線資料庫"))
 
                 Button {
                     languageSettings.toggle()
@@ -111,6 +135,7 @@ struct SearchAndNearbyView: View {
                 }
                 .buttonStyle(.plain)
                 .help(LocalizationHelper.text(en: "Switch to 中文", tc: "Switch to English"))
+                .accessibilityLabel(LocalizationHelper.text(en: "Switch language to Traditional Chinese", tc: "切換語言為英文"))
             }
             .padding(.horizontal, 14)
             .padding(.top, 8)
@@ -131,6 +156,7 @@ struct SearchAndNearbyView: View {
                     viewModel: viewModel,
                     locationManager: locationManager,
                     pendingCommuteTarget: $pendingCommuteTarget,
+                    pendingSetupSlot: $pendingSetupSlot,
                     onSelectStop: onSelectStop,
                     onStartNavigation: onStartNavigation
                 )
@@ -156,12 +182,18 @@ struct SearchAndNearbyView: View {
         case .commuteHome:
             if let home = commuteService.homePlace {
                 pendingCommuteTarget = home
+                pendingSetupSlot = .none
+            } else {
+                pendingSetupSlot = .settingHome
             }
             withAnimation(.snappy(duration: 0.2)) { mode = .trip }
             _ = launchBridge.consume()
         case .commuteWork:
             if let work = commuteService.workPlace {
                 pendingCommuteTarget = work
+                pendingSetupSlot = .none
+            } else {
+                pendingSetupSlot = .settingWork
             }
             withAnimation(.snappy(duration: 0.2)) { mode = .trip }
             _ = launchBridge.consume()
@@ -195,6 +227,7 @@ struct SearchAndNearbyView: View {
                             .foregroundStyle(.secondary)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel(LocalizationHelper.text(en: "Clear search", tc: "清除搜尋"))
                 }
             }
             .padding(10)
@@ -287,6 +320,7 @@ struct SearchAndNearbyView: View {
             .overlay(Capsule().strokeBorder(color.opacity(0.3), lineWidth: 0.8))
         }
         .buttonStyle(.plain)
+        .accessibilityLabel("\(label), \(place.name)")
     }
 
     private func operatorChip(title: String, icon: String, filter: BusOperator?) -> some View {
@@ -310,6 +344,8 @@ struct SearchAndNearbyView: View {
             .foregroundStyle(fg)
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(LocalizationHelper.text(en: "Filter operator: \(title)", tc: "篩選營辦商：\(title)"))
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     // MARK: - Card Lists (ScrollView + LazyVStack, zero List button conflicts)
@@ -370,10 +406,14 @@ struct SearchAndNearbyView: View {
     }
 
     private var searchResultsList: some View {
+        let isDebouncing = viewModel.debouncedSearchText != viewModel.searchText
         let stopResults = viewModel.searchStops(near: locationManager.userLocation)
         let routeResults = viewModel.routeSearchResults
         return Group {
-            if stopResults.isEmpty && routeResults.isEmpty {
+            if isDebouncing && stopResults.isEmpty && routeResults.isEmpty {
+                ProgressView()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if stopResults.isEmpty && routeResults.isEmpty {
                 ContentUnavailableView.search(text: viewModel.searchText)
             } else {
                 ScrollView {
@@ -451,6 +491,13 @@ struct SearchAndNearbyView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(
+            LocalizationHelper.text(
+                en: "\(route.busOperator.displayName) route \(route.routeCode), from \(route.localizedOrigin) to \(route.localizedDestination)",
+                tc: "\(route.busOperator.displayName) \(route.routeCode) 號線，由 \(route.localizedOrigin) 往 \(route.localizedDestination)"
+            )
+        )
     }
 
     private func stopCard(_ stop: BusStop, distance: CLLocationDistance?) -> some View {
@@ -515,6 +562,12 @@ struct SearchAndNearbyView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel({
+                let ops = stop.operators.map(\.displayName).joined(separator: ", ")
+                let distStr = distance.map { ", \(LocalizationHelper.formatDistance($0))" } ?? ""
+                return "\(stop.localizedName), \(ops)\(distStr)"
+            }())
 
             Button {
                 favoritesService.toggle(stop)
@@ -527,6 +580,11 @@ struct SearchAndNearbyView: View {
             }
             .buttonStyle(.plain)
             .help(LocalizationHelper.text(en: "Favorite Stop", tc: "收藏車站"))
+            .accessibilityLabel(
+                favoritesService.isFavorite(stop)
+                    ? LocalizationHelper.text(en: "Remove \(stop.localizedName) from favorites", tc: "取消收藏 \(stop.localizedName)")
+                    : LocalizationHelper.text(en: "Add \(stop.localizedName) to favorites", tc: "收藏 \(stop.localizedName)")
+            )
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 9)

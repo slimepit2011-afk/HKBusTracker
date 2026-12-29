@@ -111,25 +111,52 @@ public actor StopCacheService {
         } catch {}
     }
 
-    public func loadGMBRouteMeta() -> [String: GMBRouteMeta]? {
+    private struct CachedMapPayload<Value: Codable>: Codable {
+        let cachedAt: Date
+        let data: Value
+    }
+
+    private func bundledSeedDate() -> Date? {
+        guard let seedURL = Bundle.module.url(forResource: "routes_all", withExtension: "json"),
+              let data = try? Data(contentsOf: seedURL),
+              let payload = try? JSONDecoder().decode(CachedRoutesPayload.self, from: data) else {
+            return nil
+        }
+        return payload.cachedAt
+    }
+
+    public func loadGMBRouteMetaWithMeta() -> (meta: [String: GMBRouteMeta], isFresh: Bool)? {
         let url = cacheDirectory.appendingPathComponent("gmb_route_meta.json")
-        if let data = try? Data(contentsOf: url),
-           let decoded = try? JSONDecoder().decode([String: GMBRouteMeta].self, from: data) {
-            return decoded
+        if let data = try? Data(contentsOf: url) {
+            if let wrapped = try? JSONDecoder().decode(CachedMapPayload<[String: GMBRouteMeta]>.self, from: data),
+               !wrapped.data.isEmpty {
+                return (wrapped.data, Date().timeIntervalSince(wrapped.cachedAt) < ttl)
+            }
+            if let legacy = try? JSONDecoder().decode([String: GMBRouteMeta].self, from: data),
+               !legacy.isEmpty {
+                return (legacy, false)
+            }
         }
         if let seedURL = Bundle.module.url(forResource: "gmb_route_meta", withExtension: "json"),
            let data = try? Data(contentsOf: seedURL),
-           let decoded = try? JSONDecoder().decode([String: GMBRouteMeta].self, from: data) {
-            return decoded
+           let decoded = try? JSONDecoder().decode([String: GMBRouteMeta].self, from: data),
+           !decoded.isEmpty {
+            let fresh = bundledSeedDate().map { Date().timeIntervalSince($0) < ttl } ?? false
+            return (decoded, fresh)
         }
         return nil
+    }
+
+    public func loadGMBRouteMeta() -> [String: GMBRouteMeta]? {
+        loadGMBRouteMetaWithMeta()?.meta
     }
 
     public func saveGMBRouteMeta(_ meta: [String: GMBRouteMeta]) {
         guard !meta.isEmpty else { return }
         do {
             try FileManager.default.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
-            let data = try JSONEncoder().encode(meta)
+            let payload = CachedMapPayload(cachedAt: Date(), data: meta)
+            let data = try JSONEncoder().encode(payload)
             try data.write(to: cacheDirectory.appendingPathComponent("gmb_route_meta.json"), options: .atomic)
         } catch {}
     }
@@ -167,24 +194,109 @@ public actor StopCacheService {
         } catch {}
     }
 
-    /// Loads the bundled `[ "<OP>:<stopId>": ["<routeId>"] ]` index so stops always list all serving routes
-    /// even when a route currently has no live ETA.
-    public func loadStopRoutesIndex() -> [String: [String]] {
-        guard let seedURL = Bundle.module.url(forResource: "stop_routes_index", withExtension: "json"),
-              let data = try? Data(contentsOf: seedURL),
-              let decoded = try? JSONDecoder().decode([String: [String]].self, from: data) else {
-            return [:]
+    /// Loads the `[ "<OP>:<stopId>": ["<routeId>"] ]` index from disk cache (if present) or bundled seed,
+    /// along with freshness status.
+    public func loadStopRoutesIndexWithMeta() -> (index: [String: [String]], isFresh: Bool) {
+        let url = cacheDirectory.appendingPathComponent("stop_routes_index.json")
+        if let data = try? Data(contentsOf: url) {
+            if let wrapped = try? JSONDecoder().decode(CachedMapPayload<[String: [String]]>.self, from: data),
+               !wrapped.data.isEmpty {
+                return (wrapped.data, Date().timeIntervalSince(wrapped.cachedAt) < ttl)
+            }
+            if let legacy = try? JSONDecoder().decode([String: [String]].self, from: data),
+               !legacy.isEmpty {
+                return (legacy, false)
+            }
         }
-        return decoded
+        if let seedURL = Bundle.module.url(forResource: "stop_routes_index", withExtension: "json"),
+           let data = try? Data(contentsOf: seedURL),
+           let decoded = try? JSONDecoder().decode([String: [String]].self, from: data) {
+            let fresh = bundledSeedDate().map { Date().timeIntervalSince($0) < ttl } ?? false
+            return (decoded, fresh)
+        }
+        return ([:], false)
     }
 
-    /// Loads the bundled ordered route-to-stop sequence graph for multi-leg RAPTOR trip planning.
-    public func loadRouteStopsGraph() -> [String: [String]] {
-        guard let seedURL = Bundle.module.url(forResource: "route_stops_graph", withExtension: "json"),
-              let data = try? Data(contentsOf: seedURL),
-              let decoded = try? JSONDecoder().decode([String: [String]].self, from: data) else {
-            return [:]
+    public func loadStopRoutesIndex() -> [String: [String]] {
+        loadStopRoutesIndexWithMeta().index
+    }
+
+    public func saveStopRoutesIndex(_ index: [String: [String]]) {
+        guard !index.isEmpty else { return }
+        do {
+            try FileManager.default.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
+            let payload = CachedMapPayload(cachedAt: Date(), data: index)
+            let data = try JSONEncoder().encode(payload)
+            try data.write(to: cacheDirectory.appendingPathComponent("stop_routes_index.json"), options: .atomic)
+        } catch {}
+    }
+
+    /// Loads the ordered route-to-stop sequence graph from disk cache (if present) or bundled seed,
+    /// along with freshness status.
+    public func loadRouteStopsGraphWithMeta() -> (graph: [String: [String]], isFresh: Bool) {
+        let url = cacheDirectory.appendingPathComponent("route_stops_graph.json")
+        if let data = try? Data(contentsOf: url) {
+            if let wrapped = try? JSONDecoder().decode(CachedMapPayload<[String: [String]]>.self, from: data),
+               !wrapped.data.isEmpty {
+                return (wrapped.data, Date().timeIntervalSince(wrapped.cachedAt) < ttl)
+            }
+            if let legacy = try? JSONDecoder().decode([String: [String]].self, from: data),
+               !legacy.isEmpty {
+                return (legacy, false)
+            }
         }
-        return decoded
+        if let seedURL = Bundle.module.url(forResource: "route_stops_graph", withExtension: "json"),
+           let data = try? Data(contentsOf: seedURL),
+           let decoded = try? JSONDecoder().decode([String: [String]].self, from: data) {
+            let fresh = bundledSeedDate().map { Date().timeIntervalSince($0) < ttl } ?? false
+            return (decoded, fresh)
+        }
+        return ([:], false)
+    }
+
+    public func loadRouteStopsGraph() -> [String: [String]] {
+        loadRouteStopsGraphWithMeta().graph
+    }
+
+    public func saveRouteStopsGraph(_ graph: [String: [String]]) {
+        guard !graph.isEmpty else { return }
+        do {
+            try FileManager.default.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
+            let payload = CachedMapPayload(cachedAt: Date(), data: graph)
+            let data = try JSONEncoder().encode(payload)
+            try data.write(to: cacheDirectory.appendingPathComponent("route_stops_graph.json"), options: .atomic)
+        } catch {}
+    }
+
+    /// Returns the most recent `cachedAt` date across on-disk cache files (or bundled seed date).
+    public func lastDatabaseRefreshDate() -> Date? {
+        var dates: [Date] = []
+        let decoder = JSONDecoder()
+
+        for op in [BusOperator.kmb, .citybus, .gmb, .nlb] {
+            if let data = try? Data(contentsOf: fileURL(for: op)),
+               let payload = try? decoder.decode(CachedStopPayload.self, from: data) {
+                dates.append(payload.cachedAt)
+            }
+        }
+        let routesURL = cacheDirectory.appendingPathComponent("routes_all.json")
+        if let data = try? Data(contentsOf: routesURL),
+           let payload = try? decoder.decode(CachedRoutesPayload.self, from: data) {
+            dates.append(payload.cachedAt)
+        }
+        let graphURL = cacheDirectory.appendingPathComponent("route_stops_graph.json")
+        if let data = try? Data(contentsOf: graphURL),
+           let payload = try? decoder.decode(CachedMapPayload<[String: [String]]>.self, from: data) {
+            dates.append(payload.cachedAt)
+        }
+        let indexURL = cacheDirectory.appendingPathComponent("stop_routes_index.json")
+        if let data = try? Data(contentsOf: indexURL),
+           let payload = try? decoder.decode(CachedMapPayload<[String: [String]]>.self, from: data) {
+            dates.append(payload.cachedAt)
+        }
+        if let newest = dates.max() {
+            return newest
+        }
+        return bundledSeedDate()
     }
 }

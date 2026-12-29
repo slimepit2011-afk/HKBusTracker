@@ -218,6 +218,16 @@ private struct HKBusLiveETAsWidgetView: View {
                 Spacer(minLength: 0)
             }
         }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(widgetAccessibilitySummary)
+    }
+
+    private var widgetAccessibilitySummary: String {
+        guard !entry.items.isEmpty else {
+            return "\(entry.stopName). Open HK Bus Tracker and favorite a stop or pin a route."
+        }
+        let parts = entry.items.prefix(3).map { "\($0.route) to \($0.localizedDestination) in \(countdownText($0.etaDate))" }
+        return "\(entry.stopName): \(parts.joined(separator: ", "))"
     }
 
     private var mediumView: some View {
@@ -259,7 +269,7 @@ private struct HKBusLiveETAsWidgetView: View {
                             if let next = item.secondaryETADates.first {
                                 let mins = max(0, Int(floor(next.timeIntervalSince(entry.date) / 60.0)))
                                 Text("Next \(mins)m")
-                                    .font(.system(size: 9).monospacedDigit())
+                                    .font(.caption2.monospacedDigit())
                                     .foregroundStyle(.secondary)
                             }
                         }
@@ -267,6 +277,8 @@ private struct HKBusLiveETAsWidgetView: View {
                 }
             }
         }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(widgetAccessibilitySummary)
     }
 
     private var accessoryRectangularView: some View {
@@ -290,6 +302,8 @@ private struct HKBusLiveETAsWidgetView: View {
                     .font(.caption2)
             }
         }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(widgetAccessibilitySummary)
     }
 
     private var accessoryCircularView: some View {
@@ -304,6 +318,8 @@ private struct HKBusLiveETAsWidgetView: View {
                 Image(systemName: "bus.fill")
             }
         }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(widgetAccessibilitySummary)
     }
 
     private var accessoryInlineView: some View {
@@ -415,5 +431,6 @@ private struct HKBusCommuteWidgetView: View {
             .padding(10)
             .background(color.opacity(0.13), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
+        .accessibilityLabel("Commute to \(title), \(subtitle)")
     }
 }

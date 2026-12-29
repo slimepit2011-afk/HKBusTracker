@@ -50,6 +50,8 @@ public struct TripLeg: Identifiable, Hashable, Sendable {
     public var estimatedFareHKD: Double?
     public var alternativeRoutes: [String]
     public var direction: String = ""
+    public var terminusEN: String = ""
+    public var terminusTC: String = ""
     public var mtrCarriageAdvice: MTRCarriageAdvice? = nil
     public var mtrRecommendedExit: MTRExitInfo? = nil
     public var roadPolyline: [RoutePoint] = []
@@ -70,6 +72,8 @@ public struct TripLeg: Identifiable, Hashable, Sendable {
         estimatedFareHKD: Double? = nil,
         alternativeRoutes: [String] = [],
         direction: String = "",
+        terminusEN: String = "",
+        terminusTC: String = "",
         mtrCarriageAdvice: MTRCarriageAdvice? = nil,
         mtrRecommendedExit: MTRExitInfo? = nil,
         roadPolyline: [RoutePoint] = []
@@ -89,6 +93,8 @@ public struct TripLeg: Identifiable, Hashable, Sendable {
         self.estimatedFareHKD = estimatedFareHKD
         self.alternativeRoutes = alternativeRoutes
         self.direction = direction
+        self.terminusEN = terminusEN
+        self.terminusTC = terminusTC
         self.mtrCarriageAdvice = mtrCarriageAdvice
         self.mtrRecommendedExit = mtrRecommendedExit
         self.roadPolyline = roadPolyline
@@ -96,7 +102,7 @@ public struct TripLeg: Identifiable, Hashable, Sendable {
 
     public var formattedFare: String? {
         guard let fare = estimatedFareHKD, fare > 0 else { return nil }
-        return String(format: "$%.1f", fare)
+        return String(format: "~$%.1f", fare)
     }
 }
 
@@ -156,7 +162,10 @@ public struct TripItinerary: Identifiable, Hashable, Sendable {
 
     public var formattedTotalFare: String? {
         guard !legs.isEmpty, totalEstimatedFareHKD > 0 else { return nil }
-        return String(format: "$%.1f", totalEstimatedFareHKD)
+        return LocalizationHelper.text(
+            en: String(format: "~$%.1f", totalEstimatedFareHKD),
+            tc: String(format: "約 $%.1f", totalEstimatedFareHKD)
+        )
     }
 
     public static func == (lhs: TripItinerary, rhs: TripItinerary) -> Bool {

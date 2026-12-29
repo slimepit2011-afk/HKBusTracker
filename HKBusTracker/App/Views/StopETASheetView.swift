@@ -72,6 +72,11 @@ struct StopETASheetView: View {
                 }
                 .buttonStyle(.plain)
                 .help(LocalizationHelper.text(en: "Toggle Favorite", tc: "收藏車站"))
+                .accessibilityLabel(
+                    favoritesService.isFavorite(stop)
+                        ? LocalizationHelper.text(en: "Remove \(stop.localizedName) from favorites", tc: "取消收藏 \(stop.localizedName)")
+                        : LocalizationHelper.text(en: "Add \(stop.localizedName) to favorites", tc: "收藏 \(stop.localizedName)")
+                )
 
                 Button {
                     onClose()
@@ -81,6 +86,7 @@ struct StopETASheetView: View {
                         .font(.title3)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(LocalizationHelper.text(en: "Close stop details", tc: "關閉車站詳情"))
             }
 
             VStack(alignment: .leading, spacing: 2) {
@@ -132,6 +138,7 @@ struct StopETASheetView: View {
                 .buttonStyle(.bordered)
                 .controlSize(.small)
                 .disabled(viewModel.isLoadingETAs)
+                .accessibilityLabel(LocalizationHelper.text(en: "Refresh arrival times", tc: "更新到站時間"))
             }
 
             if !stop.busOperator.isRailOrWater {
@@ -170,6 +177,7 @@ struct StopETASheetView: View {
                                 .foregroundStyle(.secondary)
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel(LocalizationHelper.text(en: "Clear route filter", tc: "清除路線篩選"))
                     }
                 }
                 .padding(.horizontal, 9)
@@ -339,11 +347,11 @@ private struct GroupedETARowView: View {
                         .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
 
-                        if group.isJointOperated || !trafficAlerts.isEmpty || !group.firstETA.localizedRemarks.isEmpty {
+                        if group.isJointOperated || group.firstETA.isEstimated || !trafficAlerts.isEmpty || !group.firstETA.localizedRemarks.isEmpty {
                             HStack(spacing: 5) {
                                 if group.isJointOperated {
                                     Text(LocalizationHelper.text(en: "Joint", tc: "聯營"))
-                                        .font(.system(size: 9.5, weight: .bold))
+                                        .font(.caption2.bold())
                                         .padding(.horizontal, 5)
                                         .padding(.vertical, 1.5)
                                         .background(Color.purple.opacity(0.16), in: Capsule())
@@ -351,10 +359,21 @@ private struct GroupedETARowView: View {
                                         .fixedSize()
                                 }
 
+                                if group.firstETA.isEstimated {
+                                    Text(LocalizationHelper.text(en: "Est.", tc: "預計"))
+                                        .font(.caption2.bold())
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 1.5)
+                                        .background(Color.orange.opacity(0.16), in: Capsule())
+                                        .foregroundStyle(.orange)
+                                        .fixedSize()
+                                }
+
                                 if !trafficAlerts.isEmpty {
                                     Image(systemName: "exclamationmark.triangle.fill")
                                         .font(.caption2)
                                         .foregroundStyle(.orange)
+                                        .accessibilityLabel(LocalizationHelper.text(en: "Traffic alert affecting this route", tc: "此路線受交通消息影響"))
                                 }
 
                                 if !group.firstETA.localizedRemarks.isEmpty {
@@ -394,6 +413,18 @@ private struct GroupedETARowView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel({
+                let opNames = group.operators.map(\.displayName).joined(separator: " & ")
+                let countdown = group.firstETA.formattedCountdown(from: referenceDate)
+                let estText = group.firstETA.isEstimated ? LocalizationHelper.text(en: ", estimated headway", tc: "，預計班距") : ""
+                let fareText = matchedRoute?.formattedFare.map { ", \($0)" } ?? ""
+                let moreText = group.subsequentETAs.isEmpty ? "" : LocalizationHelper.text(en: ", \(group.subsequentETAs.count) more departures", tc: "，另有 \(group.subsequentETAs.count) 班")
+                return LocalizationHelper.text(
+                    en: "\(opNames) \(group.route) to \(group.localizedDestination), \(countdown)\(estText)\(fareText)\(moreText)",
+                    tc: "\(opNames) \(group.route) 往 \(group.localizedDestination)，\(countdown)\(estText)\(fareText)\(moreText)"
+                )
+            }())
 
             // Tier 2: Metadata pills + action buttons
             HStack(spacing: 8) {
@@ -411,7 +442,7 @@ private struct GroupedETARowView: View {
                             HStack(spacing: 3) {
                                 Text("+\(group.subsequentETAs.count)")
                                 Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                                    .font(.system(size: 8.5, weight: .bold))
+                                    .font(.caption2.bold())
                             }
                             .font(.caption2.bold())
                             .padding(.horizontal, 7)
@@ -421,6 +452,12 @@ private struct GroupedETARowView: View {
                             .fixedSize()
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel(
+                            LocalizationHelper.text(
+                                en: isExpanded ? "Hide subsequent departures" : "Show \(group.subsequentETAs.count) more departures",
+                                tc: isExpanded ? "隱藏後續班次" : "顯示另外 \(group.subsequentETAs.count) 班次"
+                            )
+                        )
                     }
                 }
 
@@ -438,6 +475,7 @@ private struct GroupedETARowView: View {
                         }
                         .buttonStyle(.plain)
                         .help(LocalizationHelper.text(en: "Show full route on map", tc: "在地圖顯示完整路線"))
+                        .accessibilityLabel(LocalizationHelper.text(en: "Show route \(group.route) on map", tc: "在地圖顯示 \(group.route) 路線"))
                     }
 
                     // Pin route to top
@@ -450,6 +488,11 @@ private struct GroupedETARowView: View {
                     }
                     .buttonStyle(.plain)
                     .help(LocalizationHelper.text(en: "Pin route to top", tc: "置頂此路線"))
+                    .accessibilityLabel(
+                        isPinned
+                            ? LocalizationHelper.text(en: "Unpin route \(group.route)", tc: "取消置頂 \(group.route)")
+                            : LocalizationHelper.text(en: "Pin route \(group.route) to top", tc: "置頂 \(group.route)")
+                    )
 
                     // Pin live countdown to Menu Bar (macOS) / Lock Screen & Dynamic Island (iOS)
                     if group.firstETA.etaDate != nil {
@@ -475,6 +518,11 @@ private struct GroupedETARowView: View {
                                 en: "Live countdown (Menu Bar / Lock Screen)",
                                 tc: "實時倒數（選單列 / 鎖定畫面）"
                             )
+                        )
+                        .accessibilityLabel(
+                            tracking
+                                ? LocalizationHelper.text(en: "Stop live countdown for \(group.route)", tc: "停止 \(group.route) 實時倒數")
+                                : LocalizationHelper.text(en: "Start live countdown for \(group.route)", tc: "釘選 \(group.route) 實時倒數")
                         )
                     }
 
@@ -588,6 +636,7 @@ private struct GroupedETARowView: View {
             .menuStyle(.borderlessButton)
             .fixedSize()
             .help(LocalizationHelper.text(en: "Remind me for this departure", tc: "設定到站提示"))
+            .accessibilityLabel(LocalizationHelper.text(en: "Set arrival reminder for \(eta.route)", tc: "為 \(eta.route) 設定到站提示"))
         }
     }
 }

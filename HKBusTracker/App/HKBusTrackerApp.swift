@@ -27,9 +27,13 @@ struct HKBusTrackerApp: App {
                 weatherService.startMonitoring()
                 trafficAlertService.startMonitoring()
                 await viewModel.loadStops()
+                await viewModel.refreshWidgetFavoriteETAs(favoriteIDs: favoritesService.favoriteIDs)
             }
             .onChange(of: scenePhase) { _, newPhase in
                 if newPhase == .background {
+                    Task {
+                        await viewModel.refreshWidgetFavoriteETAs(favoriteIDs: favoritesService.favoriteIDs)
+                    }
                     if liveActivityManager.trackedBus != nil || TripNavigationManager.shared.isNavigating {
                         BackgroundRefreshManager.shared.scheduleNextRefresh(afterSeconds: 60)
                     }

@@ -21,6 +21,44 @@ public enum BusAPIError: LocalizedError, Sendable {
     }
 }
 
+/// Official Hong Kong General Holidays (2025–2027, gov.hk) plus Sundays for accurate NLB holiday fares.
+public enum HKPublicHolidayCalendar {
+    private static let hkDateFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(identifier: "Asia/Hong_Kong")
+        f.dateFormat = "yyyy-MM-dd"
+        return f
+    }()
+
+    public static let holidayDates: Set<String> = [
+        // 2025
+        "2025-01-01", "2025-01-29", "2025-01-30", "2025-01-31",
+        "2025-04-04", "2025-04-18", "2025-04-19", "2025-04-21",
+        "2025-05-01", "2025-05-05", "2025-05-31", "2025-07-01",
+        "2025-10-01", "2025-10-07", "2025-10-29", "2025-12-25", "2025-12-26",
+        // 2026
+        "2026-01-01", "2026-02-17", "2026-02-18", "2026-02-19",
+        "2026-04-03", "2026-04-04", "2026-04-06", "2026-04-07",
+        "2026-05-01", "2026-05-25", "2026-06-19", "2026-07-01",
+        "2026-09-26", "2026-10-01", "2026-10-19", "2026-12-25", "2026-12-26",
+        // 2027
+        "2027-01-01", "2027-02-06", "2027-02-08", "2027-02-09",
+        "2027-03-26", "2027-03-27", "2027-03-29", "2027-04-05",
+        "2027-05-01", "2027-05-13", "2027-06-09", "2027-07-01",
+        "2027-09-16", "2027-10-01", "2027-10-08", "2027-12-25", "2027-12-27"
+    ]
+
+    public static func isPublicHolidayOrSunday(_ date: Date = Date()) -> Bool {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "Asia/Hong_Kong") ?? .current
+        if cal.component(.weekday, from: date) == 1 {
+            return true
+        }
+        return holidayDates.contains(hkDateFormatter.string(from: date))
+    }
+}
+
 /// Async/await networking client for KMB / LWB and Citybus public open-data APIs.
 /// No API key is required for either operator.
 public actor BusAPIService {
@@ -75,13 +113,63 @@ public actor BusAPIService {
 
     // MARK: - Citybus Stops & ETAs
 
-    /// Fetches all Citybus (CTB) stops by enumerating CTB routes -> route-stops -> stop details
-    /// with bounded concurrency, because Citybus v2 `/stop` requires a specific `stop_id`.
-    public func fetchCitybusStops() async throws -> [BusStop] {
+    private struct KMBAllRouteStopsResponse: Codable, Sendable {
+        let data: [KMBAllRouteStopRowDTO]
+    }
+
+    private struct KMBAllRouteStopRowDTO: Codable, Sendable {
+        let route: String
+        let bound: String
+        let service_type: String
+        let seq: String
+        let stop: String
+    }
+
+    /// Fetches KMB's complete route-stop graph in ONE request (`/v1/transport/kmb/route-stop`).
+    public func fetchKMBRouteStopsGraph() async -> (graph: [String: [String]], stopIndex: [String: [String]])? {
+        guard let res: KMBAllRouteStopsResponse = try? await getJSON("\(kmbBaseURL)/route-stop"),
+              !res.data.isEmpty else {
+            return nil
+        }
+        var rowsByRoute: [String: [(seq: Int, stop: String)]] = [:]
+        for row in res.data {
+            let routeId = "KMB:\(row.route):\(row.bound):\(row.service_type)"
+            let seqInt = Int(row.seq) ?? 0
+            rowsByRoute[routeId, default: []].append((seqInt, row.stop))
+        }
+        var graph: [String: [String]] = [:]
+        graph.reserveCapacity(rowsByRoute.count)
+        var stopIndex: [String: [String]] = [:]
+
+        for (routeId, rows) in rowsByRoute {
+            let ordered = rows.sorted { $0.seq < $1.seq }
+            var seqStops: [String] = []
+            seqStops.reserveCapacity(ordered.count)
+            for item in ordered {
+                let comp = "KMB:\(item.stop)"
+                if seqStops.last != comp {
+                    seqStops.append(comp)
+                }
+            }
+            guard !seqStops.isEmpty else { continue }
+            graph[routeId] = seqStops
+            for comp in seqStops {
+                var list = stopIndex[comp] ?? []
+                if !list.contains(routeId) {
+                    list.append(routeId)
+                    stopIndex[comp] = list
+                }
+            }
+        }
+        return (graph, stopIndex)
+    }
+
+    /// Fetches all Citybus (CTB) stops plus route-stop graph and stop-to-routes index.
+    public func fetchCitybusNetworkData() async throws -> (stops: [BusStop], graph: [String: [String]], stopIndex: [String: [String]]) {
         let routeList: CitybusRouteListResponse = try await getJSON("\(ctbBaseURL)/v2/transport/citybus/route/CTB")
         let routes = Array(Set(routeList.data.map(\.route)))
 
-        // 1. Collect all unique stop IDs across inbound & outbound directions.
+        // 1. Collect all unique stop IDs and ordered route-stop sequences across inbound & outbound directions.
         var routeDirectionPairs: [(String, String)] = []
         routeDirectionPairs.reserveCapacity(routes.count * 2)
         for route in routes {
@@ -89,17 +177,41 @@ public actor BusAPIService {
             routeDirectionPairs.append((route, "outbound"))
         }
 
-        let uniqueStopIds = await fetchWithConcurrencyLimit(items: routeDirectionPairs, maxConcurrent: 12) { pair in
+        let routeStopBatches = await fetchWithConcurrencyLimit(items: routeDirectionPairs, maxConcurrent: 12) { pair -> (routeId: String, stops: [String]) in
             let (route, dir) = pair
             let escapedRoute = route.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? route
             let urlStr = "\(self.ctbBaseURL)/v2/transport/citybus/route-stop/CTB/\(escapedRoute)/\(dir)"
             guard let res: CitybusRouteStopResponse = try? await self.getJSON(urlStr) else {
-                return [String]()
+                return ("CTB:\(route):\(dir)", [])
             }
-            return res.data.map(\.stop)
+            return ("CTB:\(route):\(dir)", res.data.map(\.stop))
         }
 
-        let deduplicatedStopIds = Array(Set(uniqueStopIds.flatMap { $0 }))
+        var graph: [String: [String]] = [:]
+        var stopIndex: [String: [String]] = [:]
+        var uniqueStopIdSet = Set<String>()
+
+        for batch in routeStopBatches where !batch.stops.isEmpty {
+            var seqStops: [String] = []
+            seqStops.reserveCapacity(batch.stops.count)
+            for sid in batch.stops {
+                uniqueStopIdSet.insert(sid)
+                let comp = "CTB:\(sid)"
+                if seqStops.last != comp {
+                    seqStops.append(comp)
+                }
+            }
+            graph[batch.routeId] = seqStops
+            for comp in seqStops {
+                var list = stopIndex[comp] ?? []
+                if !list.contains(batch.routeId) {
+                    list.append(batch.routeId)
+                    stopIndex[comp] = list
+                }
+            }
+        }
+
+        let deduplicatedStopIds = Array(uniqueStopIdSet)
 
         // 2. Fetch stop metadata for each unique Citybus stop ID.
         let stops = await fetchWithConcurrencyLimit(items: deduplicatedStopIds, maxConcurrent: 12) { stopId -> BusStop? in
@@ -111,7 +223,12 @@ public actor BusAPIService {
             return res.data.toBusStop(operator: .citybus)
         }
 
-        return stops.compactMap { $0 }
+        return (stops.compactMap { $0 }, graph, stopIndex)
+    }
+
+    /// Fetches all Citybus (CTB) stops by enumerating CTB routes -> route-stops -> stop details.
+    public func fetchCitybusStops() async throws -> [BusStop] {
+        try await fetchCitybusNetworkData().stops
     }
 
     /// Fetches live ETAs for a single Citybus stop using the batch stop-eta endpoint (with -30s early safety buffer).
@@ -190,7 +307,7 @@ public actor BusAPIService {
         let listRes: NLBRouteListResponse = try await getJSON("\(ctbBaseURL)/v2/transport/nlb/route.php?action=list")
         let rawRoutes = listRes.routes ?? []
         let routes = rawRoutes.map { $0.toBusRoute() }
-        let isSunday = Calendar(identifier: .gregorian).component(.weekday, from: Date()) == 1
+        let isHoliday = HKPublicHolidayCalendar.isPublicHolidayOrSunday(Date())
 
         // Fetch stop lists with bounded concurrency = 6
         let stopBatches = await fetchWithConcurrencyLimit(items: routes, maxConcurrent: 6) { route -> (route: BusRoute, stops: [BusStop], fare: Double?, boardableStopIds: Set<String>) in
@@ -200,7 +317,7 @@ public actor BusAPIService {
                 return (route, [], nil, [])
             }
             let stops = rawStops.compactMap { $0.toBusStop() }
-            let fareStr = isSunday ? (rawStops.first?.fareHoliday ?? rawStops.first?.fare) : rawStops.first?.fare
+            let fareStr = isHoliday ? (rawStops.first?.fareHoliday ?? rawStops.first?.fare) : rawStops.first?.fare
             let fare = fareStr.flatMap(Double.init)
             var boardable = Set<String>()
             for (idx, raw) in rawStops.enumerated() where idx < rawStops.count - 1 {
@@ -287,34 +404,75 @@ public actor BusAPIService {
 
     // MARK: - Ferries (天星小輪 / 新渡輪 / 港九小輪) ETAs
 
-    /// Fetches live HKKF ferry ETAs where available and combines with Star Ferry / Sun Ferry schedules.
+    /// Returns scheduled origin-pier departures for all ferries, enriched on HKKF piers with
+    /// honest live en-route status (since `hkkfeta.com` reports destination arrival of an already-departed boat).
     public func fetchFerryETAs(stopId: String) async -> [BusETA] {
+        var scheduled = FerryDirectory.scheduledETAs(forPierId: stopId, includeHKKFFallback: true)
         let hkkfQueries = FerryDirectory.hkkfQueries(forPierId: stopId)
-        if !hkkfQueries.isEmpty {
-            let liveItems = await fetchWithConcurrencyLimit(items: hkkfQueries, maxConcurrent: 3) { query -> [BusETA] in
-                guard let rid = query.spec.hkkfRouteId else { return [] }
-                let urlStr = "https://www.hkkfeta.com/opendata/eta/\(rid)/\(query.apiDirection)"
-                guard let res: HKKFETAResponse = try? await self.getJSON(urlStr),
-                      let entries = res.data else {
-                    return []
-                }
-                return entries.enumerated().compactMap { idx, dto in
-                    dto.toBusETA(
-                        routeCode: query.spec.routeCode,
-                        pierId: stopId,
-                        destEN: query.destEN,
-                        destTC: query.destTC,
-                        sequence: idx + 1
-                    )
-                }
-            }
-            let flattened = liveItems.flatMap { $0 }
-            if !flattened.isEmpty {
-                return sortAndFilterETAs(flattened)
-            }
-            return sortAndFilterETAs(FerryDirectory.scheduledETAs(forPierId: stopId, includeHKKFFallback: true))
+        guard !hkkfQueries.isEmpty else {
+            return sortAndFilterETAs(scheduled)
         }
-        return sortAndFilterETAs(FerryDirectory.scheduledETAs(forPierId: stopId))
+
+        let liveBatches = await fetchWithConcurrencyLimit(items: hkkfQueries, maxConcurrent: 3) { query -> [(routeCode: String, dirCode: String, arrHHMM: String?, fallbackRow: BusETA)] in
+            guard let rid = query.spec.hkkfRouteId else { return [] }
+            let urlStr = "https://www.hkkfeta.com/opendata/eta/\(rid)/\(query.apiDirection)"
+            guard let res: HKKFETAResponse = try? await self.getJSON(urlStr),
+                  let entries = res.data else {
+                return []
+            }
+            let dirCode = (query.apiDirection == "inbound") ? "I" : "O"
+            return entries.enumerated().compactMap { idx, dto in
+                guard let row = dto.toBusETA(
+                    routeCode: query.spec.routeCode,
+                    pierId: stopId,
+                    destEN: query.destEN,
+                    destTC: query.destTC,
+                    sequence: idx + 1
+                ) else {
+                    return nil
+                }
+                return (query.spec.routeCode, dirCode, dto.formattedArrivalHHMM, row)
+            }
+        }
+
+        let liveEntries = liveBatches.flatMap { $0 }
+        var fallbackStatusRows: [BusETA] = []
+        var liveByKey: [String: (arrHHMM: String?, fallbackRow: BusETA)] = [:]
+        for item in liveEntries {
+            let key = "\(item.routeCode):\(item.dirCode)"
+            if liveByKey[key] == nil {
+                liveByKey[key] = (item.arrHHMM, item.fallbackRow)
+            }
+        }
+
+        for (key, info) in liveByKey {
+            let parts = key.split(separator: ":")
+            guard parts.count == 2 else { continue }
+            let routeCode = String(parts[0])
+            let dirCode = String(parts[1])
+            if let matchIdx = scheduled.firstIndex(where: { $0.route == routeCode && $0.direction == dirCode }) {
+                let base = scheduled[matchIdx]
+                let extraEN = info.arrHHMM.map { " • Live: prev sailing arr dest \($0)" } ?? ""
+                let extraTC = info.arrHHMM.map { " • 實時：前班預計 \($0) 抵終點" } ?? ""
+                scheduled[matchIdx] = BusETA(
+                    id: base.id,
+                    busOperator: base.busOperator,
+                    route: base.route,
+                    direction: base.direction,
+                    destinationEN: base.destinationEN,
+                    destinationTC: base.destinationTC,
+                    etaDate: base.etaDate,
+                    remarksEN: base.remarksEN + extraEN,
+                    remarksTC: base.remarksTC + extraTC,
+                    etaSequence: base.etaSequence,
+                    isEstimated: base.isEstimated
+                )
+            } else {
+                fallbackStatusRows.append(info.fallbackRow)
+            }
+        }
+
+        return sortAndFilterETAs(scheduled + fallbackStatusRows)
     }
 
     // MARK: - Green Minibus (GMB / 小巴) Stops, Routes & ETAs
@@ -327,8 +485,8 @@ public actor BusAPIService {
         self.gmbRouteMetaByKey
     }
 
-    /// Fetches all GMB stops, routes, and headway first/last bus times across HKI, KLN, and NT.
-    public func fetchGMBStopsAndRoutes() async throws -> (stops: [BusStop], routes: [BusRoute], meta: [String: GMBRouteMeta]) {
+    /// Fetches all GMB stops, routes, metadata, route-stop graph, and stop-to-routes index across HKI, KLN, and NT.
+    public func fetchGMBStopsAndRoutes() async throws -> (stops: [BusStop], routes: [BusRoute], meta: [String: GMBRouteMeta], graph: [String: [String]], stopIndex: [String: [String]]) {
         let regions = ["HKI", "KLN", "NT"]
         var regionRoutes: [(String, String)] = []
         for region in regions {
@@ -388,17 +546,38 @@ public actor BusAPIService {
         }
         self.gmbRouteMetaByKey = metaMap
 
-        // Fetch route-stops to collect stop names & unique stop_ids
-        let stopItemsBatches = await fetchWithConcurrencyLimit(items: routeSeqPairs, maxConcurrent: 3) { pair in
+        // Fetch route-stops to collect stop names, unique stop_ids, graph & stop index
+        let stopItemsBatches = await fetchWithConcurrencyLimit(items: routeSeqPairs, maxConcurrent: 3) { pair -> (routeId: String, items: [GMBRouteStopItemDTO]) in
             try? await Task.sleep(nanoseconds: 80_000_000)
             let urlStr = "\(self.gmbBaseURL)/route-stop/\(pair.routeId)/\(pair.seq)"
-            return (try? await self.getJSON(urlStr) as GMBRouteStopResponse)?.data.route_stops ?? []
+            let items = (try? await self.getJSON(urlStr) as GMBRouteStopResponse)?.data.route_stops ?? []
+            return ("GMB:\(pair.routeId):\(pair.seq)", items)
         }
 
         var stopNamesById: [Int: (en: String, tc: String)] = [:]
-        for item in stopItemsBatches.flatMap({ $0 }) {
-            if stopNamesById[item.stop_id] == nil {
-                stopNamesById[item.stop_id] = (item.name_en, item.name_tc)
+        var graph: [String: [String]] = [:]
+        var stopIndex: [String: [String]] = [:]
+
+        for batch in stopItemsBatches where !batch.items.isEmpty {
+            let ordered = batch.items.sorted { $0.stop_seq < $1.stop_seq }
+            var seqStops: [String] = []
+            seqStops.reserveCapacity(ordered.count)
+            for item in ordered {
+                if stopNamesById[item.stop_id] == nil {
+                    stopNamesById[item.stop_id] = (item.name_en, item.name_tc)
+                }
+                let comp = "GMB:\(item.stop_id)"
+                if seqStops.last != comp {
+                    seqStops.append(comp)
+                }
+            }
+            graph[batch.routeId] = seqStops
+            for comp in seqStops {
+                var list = stopIndex[comp] ?? []
+                if !list.contains(batch.routeId) {
+                    list.append(batch.routeId)
+                    stopIndex[comp] = list
+                }
             }
         }
 
@@ -421,7 +600,7 @@ public actor BusAPIService {
             )
         }
 
-        return (stops.compactMap { $0 }, routes, metaMap)
+        return (stops.compactMap { $0 }, routes, metaMap, graph, stopIndex)
     }
 
     /// Fetches live GMB (小巴) ETAs for one stop (with -30s early safety buffer).

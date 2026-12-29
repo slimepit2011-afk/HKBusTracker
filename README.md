@@ -14,7 +14,7 @@
   <img src="https://img.shields.io/badge/Swift-5.9%2B-F05138?style=flat-square&logo=swift&logoColor=white" alt="Swift" />
   <img src="https://img.shields.io/badge/HK%20Transit-8%20Modes-34C759?style=flat-square" alt="Modes" />
   <img src="https://img.shields.io/badge/API%20Key-None%20Required-5856D6?style=flat-square" alt="No API Key" />
-  <img src="https://img.shields.io/badge/Tests-22%2F22%20Passing-2EA44F?style=flat-square" alt="Tests" />
+  <img src="https://img.shields.io/badge/Tests-29%2F29%20Passing-2EA44F?style=flat-square" alt="Tests" />
   <img src="https://img.shields.io/badge/Version-3.1-1C1C1E?style=flat-square" alt="Version" />
 </p>
 
@@ -87,8 +87,8 @@ App 內置智能多程轉乘引擎（RAPTOR），結合**九巴／城巴聯營�
 | **New Lantao Bus (`新大嶼山巴士` / NLB)** | Live routes, stops, holiday fares &amp; ETAs | `rt.data.gov.hk/v2/transport/nlb` |
 | **MTR Heavy Rail (`港鐵`)** | All 97 stations across 10 lines (`TWL, ISL, KTL, TML, EAL, TCL, TKL, SIL, AEL, DRL`) | `rt.data.gov.hk/v1/transport/mtr` |
 | **MTR Light Rail (`輕鐵`)** | All 68 stations &amp; 22 routes with platform &amp; **`1-car / 2-car` (`單卡 / 雙卡`)** badges | `rt.data.gov.hk/v1/transport/mtr/lrt` |
-| **HK Tramways (`叮叮`)** | 36 stops (Kennedy Town ↔ Shau Kei Wan + Happy Valley Loop, `HK$3.0`) | Built-in deterministic directory |
-| **Ferries (`渡輪`)** | Star Ferry (`天星小輪`), Sun Ferry (`新渡輪`) &amp; live **HKKF (`港九小輪`)** arrivals | `hkkfeta.com/opendata` |
+| **HK Tramways (`叮叮`)** | 36 stops (Kennedy Town ↔ Shau Kei Wan + Happy Valley Loop, `HK$3.0`) | Estimated headway timetable (`~`, no public live tram ETA feed) |
+| **Ferries (`渡輪`)** | Star Ferry (`天星小輪`), Sun Ferry (`新渡輪`) &amp; **HKKF (`港九小輪`)** | Estimated headway timetables + HKKF live en-route status (`hkkfeta.com`) |
 
 ---
 
@@ -116,7 +116,15 @@ App 內置智能多程轉乘引擎（RAPTOR），結合**九巴／城巴聯營�
 - Added proper App Group entitlements (`group.com.hkbus.HKBusTracker`) for iOS, macOS (sandboxed location + network), and Widget Extension, plus `PrivacyInfo.xcprivacy` in both targets; removed hardcoded `DEVELOPMENT_TEAM`.
 - Fixed `StopCacheService` seed freshness bug, direction-blind MTR/LRT ETA verification, HKKF ferry arrival vs. departure semantics, overnight rail/tram/ferry closures, interchange walk caps (`CEN↔HOK`, `TST↔ETS`, `MOK↔MKK`), and Airport Express / unified multi-leg MTR fare math.
 - Hardened background lock-screen voice navigation (`allowsBackgroundLocationUpdates` + `AVAudioSession`), serialized `LiveActivityManager` state transitions, added `parserError == nil` TD XML safety and HKO warning preservation, and prevented road-snapping offline fallbacks from poisoning disk cache.
-- Fixed bundled data hygiene: corrected KMB `天平邨天怡樓` latitude, collapsed duplicate consecutive LRT graph stops, and pruned 126 phantom Citybus directions; added 7 regression tests (**22/22 passing**).
+- Fixed bundled data hygiene: corrected KMB `天平邨天怡樓` latitude, collapsed duplicate consecutive LRT graph stops, and pruned 126 phantom Citybus directions.
+- **2026-12-29 Follow-up Audit Fixes (Muse Dive):**
+  - Added versioned `cachedAt` wrappers &amp; refresh paths for `route_stops_graph.json`, `stop_routes_index.json`, and `gmb_route_meta.json`, plus a manual **Refresh Transit Database** button and weekly non-expensive Wi-Fi background crawl for CTB/GMB stops &amp; routes.
+  - Fixed **LRT direction matching** using destination-based comparison for all 22 LRT variants (with strict `false` fallback for unknown rail directions).
+  - Escalated iOS active navigation to **`Always`** location permission with an in-app rationale banner for reliable lock-screen voice guidance &amp; alighting alerts.
+  - Marked Tram, Star Ferry, and Sun Ferry ETAs honestly as headway estimates (`~`, `Est.` / `預計`), and stopped HKKF from counting down destination arrival times as origin departures (now shows scheduled origin departures enriched with live en-route destination-arrival notes).
+  - Migrated Favorites, pinned routes, and Home/Work/Recent commute profiles to the shared **App Group** (`group.com.hkbus.HKBusTracker`) with automatic 1-time migration from `UserDefaults.standard`, plus independent widget favorite ETA refresh on launch/background.
+  - Completed a bilingual **VoiceOver accessibility** pass across ETA cards, trip planner, navigation HUD, route details, Home/Lock Screen widgets, and Live Activity (**2 → 55** `accessibilityLabel` annotations).
+  - Added official **HK Public Holiday calendar** (2025–2027) for NLB holiday fares, fixed `routeMetadata(for:)` wrong-direction fallback, labeled planner fares as estimates (`~$` / `約 $`), added 150ms debounced/memoized search, hardened macOS `hkbus://commute/...` deep links, and brought `project.yml` back to parity with `project.pbxproj` (**29/29 tests passing**).
 
 ### v3.0 (Build 3) — December 28, 2026
 *All 8 Transit Modes, Widgets, Siri &amp; MTR Carriage Intelligence*
@@ -150,10 +158,11 @@ HKBusTracker/
 │   ├── App/Intents/                # Siri Shortcuts & iPhone Action Button App Intents
 │   └── PrivacyInfo.xcprivacy       # App Store privacy manifest
 ├── HKBusWidgetExtension/           # Home/Lock Screen widgets & Dynamic Island Live Activity
-├── Tests/HKBusCoreTests/           # 22 XCTest cases covering decoding, RAPTOR, fares, alerts & hygiene
+├── Tests/HKBusCoreTests/           # 29 XCTest cases covering decoding, RAPTOR, fares, LRT dir, alerts & hygiene
 └── screenshots/                    # 8 multi-angle v3.1 captures
 ```
 
 - **Requirements:** Xcode 16+ / Swift 5.9+, iOS 17+ or macOS 14+. Zero third-party dependencies. Zero API keys required.
 - **Physical iPhone install:** Open `HKBusTracker.xcodeproj`, select your Apple Development team under **Signing &amp; Capabilities** on both `HKBusTracker` and `HKBusWidgetExtension` so App Groups (`group.com.hkbus.HKBusTracker`) provision on device.
-- **Run tests:** `swift test` (22/22 passing).
+- **Run tests:** `swift test -c release` (29/29 passing).
+- **Note on Web App:** The companion web version ([hkbustracker.vercel.app](https://hkbustracker.vercel.app/)) is hosted in a separate repository outside this native Apple Swift codebase.

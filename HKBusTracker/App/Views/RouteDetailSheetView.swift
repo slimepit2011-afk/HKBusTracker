@@ -53,6 +53,7 @@ struct RouteDetailSheetView: View {
                         .font(.title3)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(LocalizationHelper.text(en: "Close route details", tc: "關閉路線詳情"))
             }
 
             Text("\(route.localizedOrigin) → \(route.localizedDestination)")
@@ -93,6 +94,7 @@ struct RouteDetailSheetView: View {
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
+                    .accessibilityLabel(LocalizationHelper.text(en: "Reverse route direction", tc: "對調路線方向"))
                 }
             }
         }
@@ -204,6 +206,13 @@ struct RouteDetailSheetView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(
+            LocalizationHelper.text(
+                en: "Closest stop \(index + 1): \(stop.localizedName), \(LocalizationHelper.formatDistance(distance)), \(eta?.formattedCountdown(from: referenceDate) ?? "no ETA")",
+                tc: "最近第 \(index + 1) 站：\(stop.localizedName)，\(LocalizationHelper.formatDistance(distance))，\(eta?.formattedCountdown(from: referenceDate) ?? "暫無班次")"
+            )
+        )
     }
 
     private func stopTimelineCard(
@@ -274,6 +283,15 @@ struct RouteDetailSheetView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel({
+            let distStr = distance.map { ", \(LocalizationHelper.formatDistance($0))" } ?? ""
+            let etaStr = eta.map { ", \($0.formattedCountdown(from: referenceDate))" } ?? ""
+            return LocalizationHelper.text(
+                en: "Stop \(index + 1): \(stop.localizedName)\(distStr)\(etaStr)",
+                tc: "第 \(index + 1) 站：\(stop.localizedName)\(distStr)\(etaStr)"
+            )
+        }())
     }
 
     @ViewBuilder

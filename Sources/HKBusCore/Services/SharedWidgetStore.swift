@@ -114,6 +114,23 @@ public final class SharedWidgetStore: @unchecked Sendable {
     public static let shared = SharedWidgetStore()
     public static let appGroupIdentifier = "group.com.hkbus.HKBusTracker"
 
+    /// Shared App Group `UserDefaults` (with safe fallback to `.standard`).
+    public static var sharedDefaults: UserDefaults {
+        UserDefaults(suiteName: appGroupIdentifier) ?? .standard
+    }
+
+    /// Performs a one-time non-destructive migration of keys from `UserDefaults.standard`
+    /// into `target` (typically the App Group suite) when `target` has no value yet.
+    public static func migrateFromStandardIfNeeded(keys: [String], to target: UserDefaults) {
+        let standard = UserDefaults.standard
+        guard target !== standard else { return }
+        for key in keys {
+            if target.object(forKey: key) == nil, let existing = standard.object(forKey: key) {
+                target.set(existing, forKey: key)
+            }
+        }
+    }
+
     private let defaults: UserDefaults
     private let snapshotKey = "hkbus.widget.snapshot.v3"
     private let trackedContextKey = "hkbus.widget.trackedContext.v3"
@@ -121,13 +138,7 @@ public final class SharedWidgetStore: @unchecked Sendable {
     private static var lastTimelineReloadAt: Date = .distantPast
 
     public init(defaults: UserDefaults? = nil) {
-        if let defaults {
-            self.defaults = defaults
-        } else if let groupDefaults = UserDefaults(suiteName: Self.appGroupIdentifier) {
-            self.defaults = groupDefaults
-        } else {
-            self.defaults = .standard
-        }
+        self.defaults = defaults ?? Self.sharedDefaults
     }
 
     public func loadSnapshot() -> WidgetSnapshot {

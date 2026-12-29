@@ -6,6 +6,7 @@ import SwiftUI
 /// Features bilingual Cantonese/English voice guidance (`🔊`), configurable 1/2/3-stop alighting alerts,
 /// remaining distance/time/arrival clock, live + backup ETAs, street walking instructions, and full trip timeline.
 struct TripNavigationBannerView: View {
+    var locationManager: LocationManager? = nil
     @ObservedObject var nav = TripNavigationManager.shared
     @ObservedObject private var languageSettings = LanguageSettings.shared
     @State private var showAllSteps: Bool = true
@@ -30,7 +31,42 @@ struct TripNavigationBannerView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(.orange, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                     .foregroundStyle(.white)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel(
+                        LocalizationHelper.text(
+                            en: "Get ready to drop off, \(nav.stopsRemainingOnboard ?? nav.alertStopsBeforeAlighting) stops left",
+                            tc: "準備落車，尚餘 \(nav.stopsRemainingOnboard ?? nav.alertStopsBeforeAlighting) 站"
+                        )
+                    )
                 }
+
+                #if os(iOS)
+                if let locationManager, locationManager.needsAlwaysUpgradeForBackgroundNav {
+                    HStack(spacing: 6) {
+                        Image(systemName: "location.fill")
+                            .font(.caption2)
+                            .foregroundStyle(.blue)
+                        Text(
+                            LocalizationHelper.text(
+                                en: "Allow Always Location for lock-screen alerts",
+                                tc: "允許「永遠」定位以便鎖定畫面繼續提示"
+                            )
+                        )
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        Spacer()
+                        Button(LocalizationHelper.text(en: "Allow", tc: "允許")) {
+                            locationManager.requestAlwaysAuthorizationForNavigation()
+                        }
+                        .font(.caption2.bold())
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(Color.blue.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
+                #endif
 
                 // 2. Top Journey Metrics Bar: Time Left • Distance Left • Est. Arrival • Voice Toggle • Close
                 HStack(spacing: 8) {
@@ -88,6 +124,8 @@ struct TripNavigationBannerView: View {
                     }
                     .buttonStyle(.plain)
                     .help(LocalizationHelper.text(en: "Toggle Voice Guidance", tc: "開關語音導航提示"))
+                    .accessibilityLabel(LocalizationHelper.text(en: "Voice guidance", tc: "語音導航提示"))
+                    .accessibilityValue(nav.isVoiceEnabled ? LocalizationHelper.text(en: "On", tc: "開啟") : LocalizationHelper.text(en: "Off", tc: "關閉"))
 
                     Button {
                         nav.stopNavigation()
@@ -98,6 +136,7 @@ struct TripNavigationBannerView: View {
                     }
                     .buttonStyle(.plain)
                     .help(LocalizationHelper.text(en: "End Navigation", tc: "結束導航"))
+                    .accessibilityLabel(LocalizationHelper.text(en: "End navigation", tc: "結束導航"))
                 }
 
                 Divider()
@@ -183,6 +222,7 @@ struct TripNavigationBannerView: View {
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
+                    .accessibilityLabel(LocalizationHelper.text(en: "Previous navigation step", tc: "上一步"))
 
                     Button {
                         nav.advanceToNextStep()
@@ -198,6 +238,11 @@ struct TripNavigationBannerView: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
+                    .accessibilityLabel(
+                        nav.phase == .arrived
+                            ? LocalizationHelper.text(en: "Finish navigation", tc: "完成導航")
+                            : LocalizationHelper.text(en: "Next navigation step", tc: "下一步")
+                    )
 
                     if nav.isVoiceEnabled {
                         Button {
@@ -209,6 +254,7 @@ struct TripNavigationBannerView: View {
                         .buttonStyle(.bordered)
                         .controlSize(.small)
                         .help(LocalizationHelper.text(en: "Repeat voice instruction", tc: "重播語音提示"))
+                        .accessibilityLabel(LocalizationHelper.text(en: "Repeat voice instruction", tc: "重播語音提示"))
                     }
 
                     Spacer(minLength: 4)
@@ -227,6 +273,7 @@ struct TripNavigationBannerView: View {
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
+                    .accessibilityLabel(LocalizationHelper.text(en: showAllSteps ? "Hide trip steps" : "Show trip steps", tc: showAllSteps ? "隱藏詳細步驟" : "顯示詳細步驟"))
                 }
 
                 // 5. Full-Trip Timeline

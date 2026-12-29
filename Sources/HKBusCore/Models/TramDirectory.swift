@@ -178,9 +178,10 @@ public enum TramDirectory {
                         destinationEN: spec.destEN,
                         destinationTC: spec.destTC,
                         etaDate: etaDate,
-                        remarksEN: "Estimated • HK$3.0",
-                        remarksTC: "預計班次 • $3.0",
-                        etaSequence: seq + 1
+                        remarksEN: "Estimated • Headway • HK$3.0",
+                        remarksTC: "預計班距 • $3.0",
+                        etaSequence: seq + 1,
+                        isEstimated: true
                     )
                 )
             }

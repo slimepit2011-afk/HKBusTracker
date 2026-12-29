@@ -12,6 +12,7 @@ public struct BusETA: Identifiable, Hashable, Sendable {
     public let remarksEN: String
     public let remarksTC: String
     public let etaSequence: Int
+    public let isEstimated: Bool
 
     public init(
         id: String,
@@ -23,7 +24,8 @@ public struct BusETA: Identifiable, Hashable, Sendable {
         etaDate: Date?,
         remarksEN: String,
         remarksTC: String,
-        etaSequence: Int
+        etaSequence: Int,
+        isEstimated: Bool = false
     ) {
         self.id = id
         self.busOperator = busOperator
@@ -35,6 +37,7 @@ public struct BusETA: Identifiable, Hashable, Sendable {
         self.remarksEN = remarksEN
         self.remarksTC = remarksTC
         self.etaSequence = etaSequence
+        self.isEstimated = isEstimated
     }
 
     /// Localized destination name (falls back to English).
@@ -60,13 +63,19 @@ public struct BusETA: Identifiable, Hashable, Sendable {
         return max(0, Int(floor(seconds / 60.0)))
     }
 
-    /// Human-readable countdown badge text (e.g. `"Arriving"`, `"3 min"`, `"即將到達"`, `"3 分鐘"`).
+    /// Human-readable countdown badge text (e.g. `"Arriving"`, `"3 min"`, `"~4 min"`, `"即將到達"`, `"3 分鐘"`, `"約 4 分鐘"`).
     public func formattedCountdown(from referenceDate: Date = Date()) -> String {
         guard let minutes = minutesRemaining(from: referenceDate) else {
             return LocalizationHelper.text(en: "No ETA", tc: "暫無班次")
         }
         if minutes <= 0 {
+            if isEstimated {
+                return LocalizationHelper.text(en: "~Arriving", tc: "約即將到達")
+            }
             return LocalizationHelper.text(en: "Arriving", tc: "即將到達")
+        }
+        if isEstimated {
+            return LocalizationHelper.text(en: "~\(minutes) min", tc: "約 \(minutes) 分鐘")
         }
         return LocalizationHelper.text(en: "\(minutes) min", tc: "\(minutes) 分鐘")
     }
@@ -421,15 +430,29 @@ public struct HKKFETADTO: Codable, Sendable {
     public let session_time: String?
     public let ETA: String?
 
+    private static let hkTimeFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(identifier: "Asia/Hong_Kong")
+        f.dateFormat = "HH:mm"
+        return f
+    }()
+
+    public var formattedArrivalHHMM: String? {
+        guard let etaStr = ETA, let arrivalDate = ETADateParser.parse(etaStr) else { return nil }
+        return Self.hkTimeFormatter.string(from: arrivalDate)
+    }
+
     public func toBusETA(routeCode: String, pierId: String, destEN: String, destTC: String, sequence: Int) -> BusETA? {
         guard let etaStr = ETA, let arrivalDate = ETADateParser.parse(etaStr) else { return nil }
         let dirCode = (direction == "inbound") ? "I" : "O"
         let schedNote = session_time.map { String($0.prefix(5)) }
+        let arrHHMM = Self.hkTimeFormatter.string(from: arrivalDate)
 
         // HKKF API's `ETA` is the estimated ARRIVAL at the destination pier for an already-departed sailing,
-        // NOT the departure time from the origin pier. Annotate it honestly as an en-route destination arrival.
-        let rmkEN = schedNote.map { "En route (sailed \($0)) • Arr dest" } ?? "En route • Arr dest"
-        let rmkTC = schedNote.map { "航行中（已於 \($0) 開出）• 抵達終點" } ?? "航行中 • 抵達終點"
+        // NOT the departure time from the origin pier. Keep `etaDate: nil` so it NEVER counts down as an origin departure!
+        let rmkEN = schedNote.map { "En route (sailed \($0)) • Est. arr dest \(arrHHMM)" } ?? "En route • Est. arr dest \(arrHHMM)"
+        let rmkTC = schedNote.map { "航行中（\($0) 開出）• 預計 \(arrHHMM) 抵達終點" } ?? "航行中 • 預計 \(arrHHMM) 抵達終點"
         return BusETA(
             id: "FERRY:\(pierId):\(routeCode):\(dirCode):\(sequence):\(etaStr)",
             busOperator: .ferry,
@@ -437,10 +460,11 @@ public struct HKKFETADTO: Codable, Sendable {
             direction: dirCode,
             destinationEN: destEN,
             destinationTC: destTC,
-            etaDate: arrivalDate,
+            etaDate: nil,
             remarksEN: rmkEN,
             remarksTC: rmkTC,
-            etaSequence: sequence
+            etaSequence: sequence,
+            isEstimated: true
         )
     }
 }

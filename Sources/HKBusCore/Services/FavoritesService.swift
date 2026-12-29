@@ -10,11 +10,15 @@ public final class FavoritesService: ObservableObject {
     private let storageKey = "hkbus.favoriteStopIDs"
     private let pinnedRoutesKey = "hkbus.pinnedRouteKeys"
 
-    public init(defaults: UserDefaults = .standard) {
-        self.defaults = defaults
-        let saved = defaults.stringArray(forKey: storageKey) ?? []
+    public init(defaults: UserDefaults? = nil) {
+        let resolved = defaults ?? SharedWidgetStore.sharedDefaults
+        self.defaults = resolved
+        if defaults == nil {
+            SharedWidgetStore.migrateFromStandardIfNeeded(keys: [storageKey, pinnedRoutesKey], to: resolved)
+        }
+        let saved = resolved.stringArray(forKey: storageKey) ?? []
         self.favoriteIDs = Set(saved)
-        let savedRoutes = defaults.stringArray(forKey: pinnedRoutesKey) ?? []
+        let savedRoutes = resolved.stringArray(forKey: pinnedRoutesKey) ?? []
         self.pinnedRouteKeys = Set(savedRoutes)
     }
 

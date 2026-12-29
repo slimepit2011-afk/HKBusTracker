@@ -45,18 +45,22 @@ public final class CommuteProfileService: ObservableObject {
     private let workKey = "hkbus.commute.work"
     private let recentsKey = "hkbus.commute.recents"
 
-    public init(defaults: UserDefaults = .standard) {
-        self.defaults = defaults
+    public init(defaults: UserDefaults? = nil) {
+        let resolved = defaults ?? SharedWidgetStore.sharedDefaults
+        self.defaults = resolved
+        if defaults == nil {
+            SharedWidgetStore.migrateFromStandardIfNeeded(keys: [homeKey, workKey, recentsKey], to: resolved)
+        }
         let decoder = JSONDecoder()
-        if let data = defaults.data(forKey: homeKey),
+        if let data = resolved.data(forKey: homeKey),
            let decoded = try? decoder.decode(SavedCommutePlace.self, from: data) {
             self.homePlace = decoded
         }
-        if let data = defaults.data(forKey: workKey),
+        if let data = resolved.data(forKey: workKey),
            let decoded = try? decoder.decode(SavedCommutePlace.self, from: data) {
             self.workPlace = decoded
         }
-        if let data = defaults.data(forKey: recentsKey),
+        if let data = resolved.data(forKey: recentsKey),
            let decoded = try? decoder.decode([SavedCommutePlace].self, from: data) {
             self.recentPlaces = decoded
         }
