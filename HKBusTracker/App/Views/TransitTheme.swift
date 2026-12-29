@@ -414,7 +414,9 @@ struct MTRCarriageAdviceCard: View {
                 Text(LocalizationHelper.text(en: "FRONT", tc: "車頭"))
                     .font(.system(size: 8, weight: .bold))
                     .foregroundStyle(.secondary)
-                    .padding(.trailing, 1)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .padding(.trailing, 2)
 
                 ForEach(1...advice.totalCars, id: \.self) { carNum in
                     let isRecommended = advice.recommendedCars.contains(carNum)
